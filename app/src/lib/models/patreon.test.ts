@@ -13,9 +13,8 @@ describe('patreonSubfolder', () => {
     expect(patreonSubfolder('aria_sdxl_realism.safetensors')).toBe('checkpoints')
     expect(patreonSubfolder('aria_pony_v2.safetensors')).toBe('checkpoints')
   })
-  it('routes z-image / ernie / anima aria models to diffusion_models (full UNET models)', () => {
+  it('routes z-image / anima aria models to diffusion_models (full UNET models)', () => {
     expect(patreonSubfolder('aria_zit_01.safetensors')).toBe('diffusion_models')
-    expect(patreonSubfolder('Aria_ERNIE_v3.safetensors')).toBe('diffusion_models')
     expect(patreonSubfolder('aria_anima_01.safetensors')).toBe('diffusion_models')
   })
   it('defaults an unrecognized aria name to checkpoints', () => {

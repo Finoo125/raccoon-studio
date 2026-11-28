@@ -26,6 +26,11 @@ export interface StudioPrefill {
    * to set it.
    */
   huntCount?: number
+  /**
+   * Video Helper link only: save the next render into the film's gallery folder, named after the shot, so the helper
+   * picks it up as a take. Form-local like `huntCount`: every prefill replaces it, a reload drops it.
+   */
+  helperSave?: { folder: string; name?: string }
 }
 
 interface StudioState {

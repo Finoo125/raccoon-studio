@@ -1,5 +1,9 @@
 import type { ComfyUIPrompt } from '@/types/comfyui'
 
+/** The ESRGAN model the photo families' hires fix loads, and its native factor (Anima uses 4x-AnimeSharp). */
+export const HIRES_UPSCALE_MODEL = '4x-UltraSharp.pth'
+export const HIRES_MODEL_SCALE = 4
+
 export interface HiresFixRefs {
   saveNodeId: string
   /** The image to upscale (VAE-decoded output, or a post-face-swap source). */

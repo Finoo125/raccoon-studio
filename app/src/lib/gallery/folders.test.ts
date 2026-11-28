@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { dateKeyOf, buildFolders } from './folders'
+import fs from 'node:fs'
+import path from 'node:path'
+import { dateKeyOf, buildFolders, PRESET_FOLDERS, presetChoices } from './folders'
 import type { GalleryImage } from '@/types/gallery'
 
 function img(partial: Partial<GalleryImage> & { id: string }): GalleryImage {
@@ -36,7 +38,7 @@ describe('buildFolders', () => {
   it('groups images by date and counts them', () => {
     const folders = buildFolders([
       img({ id: 'a', subfolder: 'images/ZIT/2026-06-12' }),
-      img({ id: 'b', subfolder: 'images/ERNIE/2026-06-12' }),
+      img({ id: 'b', subfolder: 'images/KREA2/2026-06-12' }),
       img({ id: 'c', subfolder: 'images/ZIT/2026-06-11' }),
     ])
     expect(folders).toHaveLength(2)
@@ -83,5 +85,40 @@ describe('buildFolders', () => {
     expect(folders[0].key).toBe('2026-06-13')
     expect(folders[0].cover.media).toBe('video')
     expect(folders[0].cover.thumbnailUrl).toBe('/api/gallery/video?x')
+  })
+})
+
+describe('the model filter', () => {
+  // Every save folder the app writes into (a node's filename_prefix, Film Studio's uploads) must be a choice,
+  // or that model's pictures can't be filtered: the filter offered only Anima and Z-Image until 2.1.
+  it('lists every image and video folder the app saves into', () => {
+    const files: string[] = []
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name)
+        if (e.isDirectory()) walk(p)
+        else if (/\.(ts|tsx|json)$/.test(e.name) && !/\.test\./.test(e.name)) files.push(p)
+      }
+    }
+    walk(path.join(__dirname, '..', '..'))
+    walk(path.join(__dirname, '..', '..', '..', 'workflows'))
+    const used = { image: new Set<string>(), video: new Set<string>() }
+    for (const f of files) {
+      for (const [, kind, folder] of fs.readFileSync(f, 'utf8').matchAll(/['"`](images|video)\/([A-Za-z0-9_]+)\//g)) {
+        used[kind === 'images' ? 'image' : 'video'].add(folder)
+      }
+    }
+    expect(used.image.size).toBeGreaterThan(5)
+    for (const media of ['image', 'video'] as const) {
+      const listed = PRESET_FOLDERS[media].map(([folder]) => folder)
+      expect([...used[media]].filter((f) => !listed.includes(f)), media).toEqual([])
+    }
+  })
+
+  it('offers every known folder first, then the other folders the gallery holds', () => {
+    const choices = presetChoices('image', ['KLEIN', 'Film-the-prototype', undefined, 'Film-the-prototype', 'COMPARE'])
+    expect(choices.slice(0, PRESET_FOLDERS.image.length)).toEqual(PRESET_FOLDERS.image)
+    expect(choices.slice(PRESET_FOLDERS.image.length)).toEqual([['COMPARE', 'COMPARE'], ['Film-the-prototype', 'Film-the-prototype']])
+    expect(presetChoices('video', [])).toEqual(PRESET_FOLDERS.video)
   })
 })

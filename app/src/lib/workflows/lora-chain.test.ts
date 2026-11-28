@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import { selectedLoras, prependLoraChain, lorasForSwitch, DEFAULT_LORA_PARAMS, FREE_LORA_SLOTS, MAX_LORAS } from './lora-chain'
 import { animaWorkflow } from './anima'
 import { zImageTurboWorkflow } from './z-image-turbo'
-import { ernieTurboWorkflow } from './ernie-turbo'
 import { sdxlWorkflow } from './sdxl'
 import type { ComfyUIPrompt } from '@/types/comfyui'
 import type { GenerationParams } from '@/types/workflow'
@@ -98,7 +97,6 @@ describe('every image workflow applies an arbitrary number of LoRAs', () => {
   it.each([
     ['anima', animaWorkflow],
     ['z-image', zImageTurboWorkflow],
-    ['ernie', ernieTurboWorkflow],
     ['sdxl', sdxlWorkflow],
   ])('%s', (_name, workflow) => {
     expect(loraNamesIn(workflow.buildPrompt({ ...base, loras: many }))).toEqual(expected)
@@ -126,7 +124,6 @@ describe('per-family wiring', () => {
 
   it.each([
     ['z-image', zImageTurboWorkflow, '57:62', ['57:28', 0], ['57:30', 0]],
-    ['ernie', ernieTurboWorkflow, '88:104', ['88:66', 0], ['88:62', 0]],
   ])('%s fills the four stack slots and chains the fifth upstream', (_n, workflow, stackId, model, clip) => {
     const wf = workflow.buildPrompt({ ...base, loras: five })
     expect(wf[stackId].inputs.lora_01).toBe('one.safetensors')
@@ -141,7 +138,6 @@ describe('per-family wiring', () => {
 
   it.each([
     ['z-image', zImageTurboWorkflow, '57:62'],
-    ['ernie', ernieTurboWorkflow, '88:104'],
   ])('%s blanks unused stack slots and adds no chain', (_n, workflow, stackId) => {
     const wf = workflow.buildPrompt({ ...base, loras: [{ name: 'a.safetensors' }] })
     expect(wf[stackId].inputs.lora_01).toBe('a.safetensors')

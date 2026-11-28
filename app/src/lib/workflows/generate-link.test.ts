@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { presetOnlyLink } from './generate-link'
+import { presetOnlyLink, editHref, wrongPageLink } from './generate-link'
 
 const q = (s: string) => new URLSearchParams(s)
 
@@ -16,5 +16,38 @@ describe('presetOnlyLink', () => {
   it('no preset, no link', () => {
     expect(presetOnlyLink(q('prompt=a cat'))).toBeNull()
     expect(presetOnlyLink(q(''))).toBeNull()
+  })
+})
+
+describe('editHref', () => {
+  // Review Focus: a gallery under a non-ASCII user folder.
+  it.each([
+    '/api/comfyui/view?filename=a.png&subfolder=images%2FQWEN21&type=output',
+    '/api/gallery/file?path=C:/Users/Jörg/Bilder/my pic #2 & more.png',
+  ])('round-trips %s unchanged', (url) => {
+    const href = editHref(url, 'sheet')
+    expect(href.startsWith('/edit-image?')).toBe(true)
+    const p = new URLSearchParams(href.slice('/edit-image?'.length))
+    expect([p.get('ref'), p.get('workflow'), p.get('chip')]).toEqual([url, 'qwen21-edit', 'sheet'])
+  })
+  it("a plain edit link keeps the user's edit model", () => {
+    const p = new URLSearchParams(editHref('/x.png').split('?')[1])
+    expect([p.get('ref'), p.get('workflow'), p.get('chip')]).toEqual(['/x.png', null, null])
+  })
+})
+
+// Review Focus 2
+describe('wrongPageLink', () => {
+  it('sends an edit link opened on Generate to Edit Image, query intact', () => {
+    const p = q('workflow=qwen21-edit&ref=%2Fa.png&chip=sheet')
+    expect(wrongPageLink('image', p)).toBe(`/edit-image?${p}`)
+    expect(wrongPageLink('edit', p)).toBeNull()
+  })
+  it('and a picture preset opened on Edit Image back to Generate', () => {
+    expect(wrongPageLink('edit', q('workflow=krea2-turbo&prompt=x'))).toBe('/generate?workflow=krea2-turbo&prompt=x')
+  })
+  it('leaves links without a known preset alone', () => {
+    expect(wrongPageLink('image', q('prompt=x'))).toBeNull()
+    expect(wrongPageLink('image', q('workflow=nope'))).toBeNull()
   })
 })

@@ -25,6 +25,13 @@ describe('classifyLoraHeader — tensor-key fingerprints', () => {
     ]))).toBe('anima')
   })
 
+  // These three were all filed as H3 by the old bare `diffusion_model.blocks.` prefix.
+  it('files ComfyUI-format Anima and Krea2 LoRAs by their own block layers, not as H3', () => {
+    expect(classifyLoraHeader(h(['diffusion_model.blocks.0.adaln_modulation_cross_attn.1.lora_A.weight', 'diffusion_model.blocks.0.self_attn.q_proj.lora_A.weight']))).toBe('anima')
+    expect(classifyLoraHeader(h(['diffusion_model.blocks.10.attn.gate.lora_A.weight', 'diffusion_model.blocks.10.attn.wk.lora_A.weight']))).toBe('krea2')
+    expect(classifyLoraHeader(h(['diffusion_model.token_refiner.blocks.0.attn.qkv_proj.lora_A.weight']))).toBe('h3')
+  })
+
   it('identifies MiniMax H3 in both of its key formats', () => {
     // Mystic XXX ships v2 in ComfyUI keys and v4 in sd-scripts keys — one LoRA
     // family, no shared prefix, so both spellings need to land on 'h3'.
@@ -362,6 +369,10 @@ describe('classifyBaseHeader - checkpoints and diffusion models', () => {
     ]))).toBe('h3')
   })
 
+  it('splits MiniMax H3 Image from H3 video: the same DiT without the audio stack', () => {
+    expect(classifyBaseHeader(h(['adaln_t_table', 'video_patch_proj.weight', 'blocks.0.attn.qkv_proj.weight']))).toBe('h3image')
+  })
+
   it('identifies Z-Image with and without ComfyUI\'s ModelSave prefix', () => {
     expect(classifyBaseHeader(h(['cap_embedder.0.weight', 'layers.0.attention.qkv.weight']))).toBe('zimage')
     expect(classifyBaseHeader(h([
@@ -456,5 +467,33 @@ describe('visibleForFamily', () => {
   it('never drops the current selection', () => {
     expect(visibleForFamily(names, families, 'zimage', 'ANIMA_muscgi_2.safetensors'))
       .toEqual(['ANIMA_muscgi_2.safetensors', 'ZIT_muscgi_1.safetensors'])
+  })
+})
+
+describe('MOSS-Image and FLUX 3 Klein fingerprints', () => {
+  // Key sets read from the real files' headers, 2026-11-14 (Kijai 4-step, chinoll edit,
+  // ausboss Restore, akhaliq angles, the int8 DiTs).
+  it('files MOSS LoRAs as moss, not zimage', () => {
+    expect(classifyLoraHeader(h(['diffusion_model.layers.0.proj.ffn_down.lora_down.weight']))).toBe('moss')
+    expect(classifyLoraHeader(h(['layers.0.proj.ffn_down.lora_A']))).toBe('moss')
+    expect(classifyLoraHeader(h(['diffusion_model.layers.0.attention.qkv.lora_down.weight']))).toBe('zimage')
+  })
+
+  it('files FLUX 3 LoRAs as flux3, not flux', () => {
+    expect(classifyLoraHeader(h([
+      'diffusion_model.content_mode_blocks.image.0.attn_out.lora_A.weight',
+      'diffusion_model.single_blocks.0.qkv.lora_A.weight',
+    ]))).toBe('flux3')
+    expect(classifyLoraHeader(h(['transformer.mode_blocks.image.0.attn.to_k.lora_A.weight']))).toBe('flux3')
+    expect(classifyLoraHeader(h(['diffusion_model.double_blocks.0.img_attn.qkv.lora_A.weight']))).toBe('flux')
+  })
+
+  it('reads flux3 metadata before flux', () => {
+    expect(classifyLoraHeader({ ...h(['unknown.key']), __metadata__: { ss_base_model_version: 'flux3' } })).toBe('flux3')
+  })
+
+  it('fingerprints MOSS and Klein base models', () => {
+    expect(classifyBaseHeader(h(['shared_block_modulation.weight', 'layers.0.proj.ffn_up_gate.weight']))).toBe('moss')
+    expect(classifyBaseHeader(h(['content_mode_blocks.image.0.attn_out.weight']))).toBe('flux3')
   })
 })

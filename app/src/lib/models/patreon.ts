@@ -15,13 +15,12 @@ const LORA_PATTERNS = ['muscgi', 'muscgro'] as const
  * "z image" all collapse to "zimage". `ariaKind` is where that family's Aria
  * model belongs and mirrors the workflow's `ariaModelKind`: SDXL-family Aria
  * models are full checkpoints, while the diffusion/UNET families (z-image,
- * ernie, anima) deliver Aria models as full diffusion models routed to
+ * anima) deliver Aria models as full diffusion models routed to
  * `diffusion_models/`.
  */
 export const PATREON_FAMILIES: Record<string, { keywords: string[]; ariaKind: 'loras' | 'checkpoints' | 'diffusion_models' }> = {
   anima: { keywords: ['anima'], ariaKind: 'diffusion_models' },
   'anima-turbo': { keywords: ['anima'], ariaKind: 'diffusion_models' },
-  'ernie-turbo': { keywords: ['ernie'], ariaKind: 'diffusion_models' },
   'z-image-turbo': { keywords: ['zit', 'zimage'], ariaKind: 'diffusion_models' },
   'krea2-turbo': { keywords: ['krea'], ariaKind: 'diffusion_models' },
   'krea2-raw': { keywords: ['krea'], ariaKind: 'diffusion_models' },
@@ -92,7 +91,7 @@ export function matchesPatreonPreset(filename: string, presetId: string): boolea
 /**
  * Where a Patreon model belongs on disk so ComfyUI can load it. muscgi/muscgro
  * are always LoRAs. An Aria model is routed by the family its filename matches:
- * z-image/ernie/anima Aria models are full diffusion models routed to
+ * z-image/anima Aria models are full diffusion models routed to
  * `diffusion_models/`, SDXL-family Aria models are full checkpoints. An Aria
  * name matching no known family defaults to checkpoints.
  */

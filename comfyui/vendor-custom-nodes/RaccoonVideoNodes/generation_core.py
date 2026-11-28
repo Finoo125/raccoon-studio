@@ -280,7 +280,8 @@ async def generate_prompt(body: dict, *, on_event=None) -> dict:
         # lands on. The LTX brain swallows it like every other extra kwarg.
         full = doctrine.finalize("".join(acc), mode=mode, intent=intent,
                                  ref_counts=body.get("ref_counts"),
-                                 duration_s=duration_s)
+                                 duration_s=duration_s,
+                                 single_shot=bool(body.get("single_shot")))
         # Also an answer with no description in it: h3_brain.finalize returns ""
         # rather than ship its own repair lines as the script.
         if not full:

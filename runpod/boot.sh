@@ -32,7 +32,7 @@ WORKSPACE="${RACCOON_WORKSPACE:-/workspace}"
 # is a `use client` TSX module, so reaching it from sh would mean a build step on
 # the pod for a few dozen URLs. installer/tests/test_boot.sh cross-checks every
 # URL here against the catalog instead, so this copy cannot drift in silence.
-MODEL_GROUPS='krea2-turbo krea2-raw z-image-turbo anima anima-turbo ernie-turbo
+MODEL_GROUPS='krea2-turbo krea2-raw z-image-turbo anima anima-turbo
 sdxl pony illustrious ltx-video minimax-h3'
 
 # Shared across both Krea2 presets and both Anima ones — listed once, and every
@@ -81,13 +81,6 @@ EOF
     anima-turbo)
       echo 'diffusion_models|anima-turbo-v1.0.safetensors|https://huggingface.co/circlestone-labs/Anima/resolve/main/split_files/diffusion_models/anima-turbo-v1.0.safetensors'
       _anima_shared ;;
-    ernie-turbo) cat <<'EOF'
-diffusion_models|ernie-image-turbo.safetensors|https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/main/diffusion_models/ernie-image-turbo.safetensors
-text_encoders|ministral-3-3b.safetensors|https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/main/text_encoders/ministral-3-3b.safetensors
-text_encoders|ernie-image-prompt-enhancer.safetensors|https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/main/text_encoders/ernie-image-prompt-enhancer.safetensors
-vae|flux2-vae.safetensors|https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/main/vae/flux2-vae.safetensors
-EOF
-      ;;
     sdxl)
       echo 'checkpoints|sd_xl_base_1.0.safetensors|https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors'
       _sdxl_vae ;;

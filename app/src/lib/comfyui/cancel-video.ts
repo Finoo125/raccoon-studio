@@ -1,7 +1,21 @@
 import { useQueueStore, type GenerationJob } from './queue'
 
 /**
- * Stop the given video jobs: interrupt whatever ComfyUI is running, drop the
+ * Interrupt each prompt BY ID. ComfyUI (v0.45.3, `post_interrupt`) then stops a
+ * prompt only if it is the one running, so a Raccoon Film Studio render that runs
+ * ahead of the patron's own jobs is never hit by their Cancel. A bare interrupt
+ * stops whatever runs. An empty id reads as "no id" there, so none is ever sent.
+ */
+export async function interruptPrompts(promptIds: string[]): Promise<void> {
+  await Promise.all(promptIds.filter(Boolean).map((prompt_id) => fetch('/api/comfyui/interrupt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt_id }),
+  })))
+}
+
+/**
+ * Stop the given video jobs: interrupt them by prompt id, drop the
  * still-queued prompts, and mark them cancelled locally so the websocket handlers
  * ignore the late interrupt frames.
  *
@@ -18,7 +32,8 @@ export async function cancelVideoJobs(jobs: GenerationJob[]): Promise<void> {
   if (active.length === 0) return
 
   try {
-    await fetch('/api/comfyui/interrupt', { method: 'POST' })
+    // Pending ones too: a job can start between the UI's last update and this click.
+    await interruptPrompts(active.map((j) => j.promptId))
     // A running job's prompt has already left the queue — only pending ids can
     // be deleted, and an empty delete list is a pointless round trip.
     const pendingIds = active.filter((j) => j.status === 'pending').map((j) => j.promptId)

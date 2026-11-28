@@ -49,7 +49,8 @@ describe('resolveWorkflowFromMetadata', () => {
     // open — the prompt arrived, the model did not.
     expect(resolveWorkflowFromMetadata({ workflow: 'ZIT' })?.id).toBe('z-image-turbo')
     expect(resolveWorkflowFromMetadata({ workflow: 'KREA2' })?.id).toBe('krea2-turbo')
-    expect(resolveWorkflowFromMetadata({ workflow: 'ERNIE' })?.id).toBe('ernie-turbo')
+    // Ernie was removed 2026-11-14: its old pictures resolve to no preset (Send to Generate keeps the open one).
+    expect(resolveWorkflowFromMetadata({ workflow: 'ERNIE' })).toBeUndefined()
     expect(resolveWorkflowFromMetadata({ workflow: 'Anima' })?.id).toBe('anima')
     expect(resolveWorkflowFromMetadata({ workflow: 'SDXL' })?.id).toBe('sdxl')
   })

@@ -1,12 +1,15 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Download, Copy, RotateCcw, Maximize2, Sparkles, ArrowUpRight, Check, Loader2, Film } from 'lucide-react'
+import { Download, Copy, RotateCcw, Maximize2, Sparkles, ArrowUpRight, Check, Loader2, Film, Pencil } from 'lucide-react'
+import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
 import { useQueueStore } from '@/lib/comfyui/queue'
 import { useStudioStore } from '@/lib/generation/studio-store'
 import { canvasMediaKey } from '@/lib/generation/canvas-preview'
+import { editHref } from '@/lib/workflows/generate-link'
+import { PAGE_PATH, pageOf, type ImagePage } from '@/lib/workflows/preset-families'
 import { useSendToVideo } from '@/lib/generation/useSendToVideo'
 import SendToVideoDialog from './SendToVideoDialog'
 import { formatEta } from '@/lib/generation/eta'
@@ -23,8 +26,12 @@ const EXAMPLE_PROMPTS = [
   'Cozy rainy café window, warm light, soft bokeh, film grain',
 ]
 
-/** `guide`: the guide the empty canvas invites a Simple user to read (the Generate page passes it; Movie Maker does not). */
-export default function StudioCanvas({ guide }: { guide?: string } = {}) {
+/**
+ * `guide`: the guide the empty canvas invites a Simple user to read (the picture pages pass it; Movie Maker does not).
+ * `page`: Generate adds "Edit this picture" (Edit Image has its own canvas, EditCanvas).
+ */
+export default function StudioCanvas({ guide, page = 'image' }: { guide?: string; page?: ImagePage } = {}) {
+  const router = useRouter()
   const [isHovered, setIsHovered] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [sendVideoOpen, setSendVideoOpen] = useState(false)
@@ -86,6 +93,9 @@ export default function StudioCanvas({ guide }: { guide?: string } = {}) {
   const handleRegenerate = () => {
     if (!activeJob) return
     setPrefill({ workflowId: activeJob.workflowId, params: activeJob.generationParams })
+    // The canvas picture is shared by both picture pages: an edit's settings go to Edit Image, others to Generate.
+    const target = pageOf(activeJob.workflowId)
+    if (target !== page) router.push(PAGE_PATH[target])
     toast.success('Params loaded — hit Generate')
   }
 
@@ -118,13 +128,15 @@ export default function StudioCanvas({ guide }: { guide?: string } = {}) {
               transition={{ type: 'spring', stiffness: 260, damping: 26 }}
               className="flex items-center justify-center w-full h-full p-6"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={displayUrl}
-                alt="Generated"
-                className={`max-w-full max-h-full object-contain rounded-xl canvas-artifact ${runningJob ? 'shimmer-sweep' : ''}`}
-                style={{ maxHeight: 'calc(100vh - 11rem)' }}
-              />
+              <div className="relative flex max-h-full max-w-full items-center justify-center">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={displayUrl}
+                  alt="Generated"
+                  className={`relative max-w-full max-h-full object-contain rounded-xl canvas-artifact ${runningJob ? 'shimmer-sweep' : ''}`}
+                  style={{ maxHeight: 'calc(100vh - 11rem)' }}
+                />
+              </div>
             </motion.div>
           ) : (
             <motion.div
@@ -237,6 +249,17 @@ export default function StudioCanvas({ guide }: { guide?: string } = {}) {
               >
                 {director.selecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
                 Use this
+              </Button>
+            )}
+            {page === 'image' && (
+              <Button
+                size="icon"
+                variant="secondary"
+                className="h-8 w-8 bg-background/80 backdrop-blur-sm"
+                title="Edit this picture"
+                onClick={() => activeImageUrl && router.push(editHref(activeImageUrl))}
+              >
+                <Pencil className="h-3.5 w-3.5" />
               </Button>
             )}
             <Button

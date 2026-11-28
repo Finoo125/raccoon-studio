@@ -1,0 +1,122 @@
+{
+  "f3:save": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "images/KLEIN/%year%-%month%-%day%/%hour%%minute%%second%-KLEIN_",
+      "images": [
+        "f3:decode",
+        0
+      ]
+    }
+  },
+  "f3:unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "flux3-image-klein-int8-convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "f3:clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_4b_int8_convrot.safetensors",
+      "type": "flux3",
+      "device": "default"
+    }
+  },
+  "f3:vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    }
+  },
+  "f3:loras": {
+    "class_type": "Lora Loader Stack (rgthree)",
+    "inputs": {
+      "lora_01": "None",
+      "strength_01": 1,
+      "lora_02": "None",
+      "strength_02": 1,
+      "lora_03": "None",
+      "strength_03": 1,
+      "lora_04": "None",
+      "strength_04": 1,
+      "model": [
+        "f3:unet",
+        0
+      ],
+      "clip": [
+        "f3:clip",
+        0
+      ]
+    }
+  },
+  "f3:pos": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "",
+      "clip": [
+        "f3:loras",
+        1
+      ]
+    }
+  },
+  "f3:neg": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "",
+      "clip": [
+        "f3:loras",
+        1
+      ]
+    }
+  },
+  "f3:latent": {
+    "class_type": "EmptyFlux2LatentImage",
+    "inputs": {
+      "width": 832,
+      "height": 1216,
+      "batch_size": 1
+    }
+  },
+  "f3:sampler": {
+    "class_type": "KSampler",
+    "inputs": {
+      "seed": 0,
+      "steps": 16,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1,
+      "model": [
+        "f3:loras",
+        0
+      ],
+      "positive": [
+        "f3:pos",
+        0
+      ],
+      "negative": [
+        "f3:neg",
+        0
+      ],
+      "latent_image": [
+        "f3:latent",
+        0
+      ]
+    }
+  },
+  "f3:decode": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "f3:sampler",
+        0
+      ],
+      "vae": [
+        "f3:vae",
+        0
+      ]
+    }
+  }
+}

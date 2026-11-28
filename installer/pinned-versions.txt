@@ -149,32 +149,117 @@
 # Deps moved with it: comfy-kitchen 0.2.31 -> 0.2.36, comfy-aimdo 0.4.15 ->
 # 0.5.5, frontend 1.49.6 -> 1.53.6, templates 0.11.50 -> 0.11.70, embedded docs
 # 0.5.10 -> 0.5.12. torch UNCHANGED (2.11.0+cu128). No node pack needed a bump.
-ComfyUI                   6b747c0428c343e1417219641db93a4fb7cb69ae
+#
+# Bumped v0.38.0 -> v0.45.3 on 2026-11-14, so core carries MOSS-Image (v0.42),
+# MOSS edit LoRAs (v0.43, TextEncodeMOSSImageEdit), FLUX 3 Image (Flux3), P-H3
+# (v0.44, PH3ImageConditioning) and MiniMax H3-Image (v0.45,
+# MiniMaxH3ImageConditioning). Spec and plan:
+# docs/superpowers/{specs,plans}/2026-11-14-*.
+#
+# The dev box had no v0.38 left: its install was already at v0.44. So the
+# "before" leg ran on a v0.38.0 rebuilt beside it on :8189, from the
+# comfyui/backup-2026-11-05-v0.38 manifest. It used that commit, that pip
+# freeze, every pack at its pin and real copies of the models (no links).
+#
+# Compat results, v0.45.3 against v0.38.0 (comfyui-compat.live.test.ts, which now
+# also renders Qwen 2.1 Turbo, Qwen 2.1 Edit and a 694-character Z-Image prompt):
+#   - Imports and schema: 0 import failures; every node class the app names is
+#     registered; 0 breaking schema changes. One note: CreateVideo gained an
+#     optional 'chroma_subsampling'.
+#   - Validation: every builder graph passes ComfyUI's validator.
+#   - Renders: 14/14 legs clean.
+#   - Stills reproduce at 0.01-2.1/255. The exception is the Krea2 enhancer at
+#     65: core fixed the Qwen think-block template in TextGenerate (#17121), so
+#     it writes a different prompt. Both renders are clean portraits with no
+#     text painted in.
+#   - Saved H3 seeds REPRODUCE on what was measured: 10Eros beta6 with no user
+#     LoRA, packs still at their old pins. t2v, fl2v and ref2v are pixel- and
+#     audio-identical; i2v with the finishing chain differs by 0.17; continue by
+#     1.2-4.0 (stereo width -14.80 -> -15.04 dB, SNR +1.1 dB).
+#     NOT measured:
+#       - stock H3 Draft/Fast (turbo LoRA plus SigmaShift);
+#       - Hybrid;
+#       - SparseRef15 (its built-in LoRA);
+#       - the realism LoRA and user LoRAs.
+#     Core's LoRA code changed in between (#16880, #16862; #17239 for PDD
+#     checkpoints), so those may drift.
+#   - Speed: Z-Image 26.3 -> 24.4 s, Qwen Turbo 26.4 -> 24.7 s; H3 equal or ~2 s faster.
+#   - The 694-character Z-Image prompt rendered normally on both versions, so
+#     the ~430-character black cliff did not show.
+#   - triton_int32.py self-check passes on comfy-kitchen 0.2.41: no new
+#     unwrapped Triton function.
+#   - Every launch flag the launchers emit is still accepted, including
+#     --disable-dynamic-vram.
+#
+# NOT checked this time. On the owner's call ("skip the test"), the family live
+# suites, the H3 Continue seam scores, the Qwen grey-texture repro, a job through
+# the real app and a listen were all skipped. Also unchecked:
+#   - LTX 2.3: validated only, since no LTX weights are on the dev box;
+#   - stock H3's Fast-tier stereo width: only 10Eros and SparseRef15 are installed;
+#   - AMD: changelog review only.
+# Seen on BOTH versions, so not a bump effect: the image-driven H3 legs come
+# out near-silent (fl2v -96.9 dB, i2v-finishing -59 dB, ref2v -52.6 dB RMS).
+#
+# Deps moved with it: comfy-kitchen 0.2.36 -> 0.2.41, comfy-aimdo 0.5.5 -> 0.6.0
+# (DynamicVRAM KV caches), frontend 1.53.6 -> 1.58.5, templates 0.11.70 ->
+# 0.11.107, embedded docs 0.5.12 -> 0.5.16, Pillow>=10.1.0. torch UNCHANGED
+# (2.11.0+cu128). A dry run of the new requirements in a v0.38 venv resolves
+# without touching torch, which is the Update-button path.
+#
+# Node packs moved to their upstream HEAD on the same day, at the owner's
+# request:
+#   rgthree-comfy, comfyui-impact-pack, comfyui-reactor-node, ComfyUI-Manager,
+#   comfyui_controlnet_aux, comfyui-kjnodes, comfyui-videohelpersuite,
+#   comfyui-easy-use, RES4LYF, comfyui-various, comfyui_nvidia_rtx_nodes.
+# The other 9 were already at HEAD.
+#
+# They were checked on a fresh ComfyUI start, with no render except one leg
+# (this breaks the "only a sha a render has passed on" rule above, by decision):
+#   - 0 import failures and 0 breaking schema changes;
+#   - every builder graph validates;
+#   - h3-i2v-finishing (RIFE, grain, RCAS sharpen, RTX upscale) re-rendered
+#     clean, with metrics equal to the 0.38 run.
+# Schema notes: kjnodes LTX2SamplingPreviewOverride.preview_rate went INT ->
+# FLOAT,INT. Nvidia_RTX_Nodes 38d790d made RTXVideoSuperResolution 'strength' and
+# 'image_encoding' REQUIRED; minimax-h3.ts sends both now (1, '8-bit RGB'),
+# because without them every H3 Upscale graph failed validation.
+#
+# Trap seen during this bump: the first check run started ComfyUI while the
+# installer was still moving packs, so it saw old code. That run also upgraded
+# nvidia-vfx 0.1 -> 0.2 while ComfyUI held the DLL ("os error 32"), which left
+# nvvfx with no __init__.py while the installer reported success.
+# install-windows.ps1 now stops its own ComfyUI before touching the venv, and
+# warns when a pack's dependencies fail.
+#
+# Another side effect: comfyui_controlnet_aux b9abafa pulls in albumentationsx
+# (AGPL-3.0), which shares the albumentations import dir with ReActor's
+# albumentations. Both import today.
+ComfyUI                   71096d1af6c9d1c34fc42094ec4ec59768104786
 
 # Core workflow nodes
-rgthree-comfy             27b4f4cdcf3b127c29d5d8135ac1536ecbd4c383
-comfyui-impact-pack       429d0159ad429e64d2b3916e6e7be9c22d025c3c
+rgthree-comfy             bc48c6aaeca87bedbc14245d89f9bc6be37a630e
+comfyui-impact-pack       9e2d41da75c185bf7638f860d5d004035f378e9b
 comfyui-impact-subpack    50c7b71a6a224734cc9b21963c6d1926816a97f1
-comfyui-reactor-node      2add1139d491fefff2d3a60e52b6b2b6d5d09e5d
+comfyui-reactor-node      fd9c127ad82a0016fde37fed7ba193018049f727
 ComfyUI-Crystools         2f18256c5b5063937106f29a8e0a7db3ae3869b7
-ComfyUI-Manager           94a3ae8abd84284573c0b17869c9da81f3608ef9
+ComfyUI-Manager           cac0748b88506c1829742f2d096fe03908f43c44
 
 # ControlNet / IP-Adapter
-comfyui_controlnet_aux    e8b689a513c3e6b63edc44066560ca5919c0576e
+comfyui_controlnet_aux    b9abafa1019e230ebd674e4ae93f11bdf9d8dfc2
 ComfyUI_IPAdapter_plus    a0f451a5113cf9becb0847b92884cb10cbdec0ef
 
 # LTX 2.3 video
-comfyui-kjnodes           bc8e4ce4254bcd0050383386ee2f9d753dbf1fa5
-comfyui-videohelpersuite  4ee72c065db22c9d96c2427954dc69e7b908444b
-comfyui-easy-use          54d080bf6a4f52da287e984f305243c10db097f5
+comfyui-kjnodes           56781c108c520e9c75db140b6886927c1785e3d2
+comfyui-videohelpersuite  4d907bee61e92c2e65af3bd6383a4e4d356126d1
+comfyui-easy-use          d08ce763bc28e952566ecda91235709aa3fc6bbb
 ComfyMath                 c01177221c31b8e5fbc062778fc8254aeb541638
 ComfyLiterals             bdddb08ca82d90d75d97b1d437a652e0284a32ac
-RES4LYF                   419de2d7c78f415dde9aa352a7231820ebfc17a4
+RES4LYF                   cb2c312d979b3ab4aaca97a3b70f892f4be554f4
 controlaltai-nodes        721492b66c9cede8ae23ae10615462ad80cfd061
 ComfyUI-mxToolkit         7f7a0e584f12078a1c589645d866ae96bad0cc35
-comfyui-various           5bd85aaf7616878471469c4ec7e11bbd0cef3bf2
+comfyui-various           ddf36c68c5fd6715b35b5c8c9b63e2eef8043bad
 ComfyUI-VFI               6176a430f12cd16003f4664c1e3c6af8e96cc3c6
-comfyui_nvidia_rtx_nodes  892515e3eb9a4920a131a502a047e47adca9eb0d
+comfyui_nvidia_rtx_nodes  38d790ded00650681fa3645362efe28c8560cf40
 # LTX Director timeline nodes (video Director mode). GPL-3, so it is cloned here
 # rather than vendored -- comfyui/vendor-custom-nodes/ is redistributed in the
 # public release repo, cloned packs are fetched from upstream on the user's own

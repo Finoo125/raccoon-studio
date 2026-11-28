@@ -40,19 +40,19 @@ describe('feature registry', () => {
 
   it('core features are everything else', () => {
     expect(coreFeatures().map((f) => f.id)).toEqual([
-      'generate', 'generate-videos', 'gallery', 'models', 'tools', 'backup', 'logs', 'settings',
+      'generate', 'edit-image', 'generate-videos', 'gallery', 'models', 'tools', 'backup', 'logs', 'settings',
     ])
   })
 
   it('visibleNav with nothing unlocked = core only, original order', () => {
     expect(visibleNav([]).map((f) => f.id)).toEqual([
-      'generate', 'generate-videos', 'gallery', 'models', 'tools', 'backup', 'logs', 'settings',
+      'generate', 'edit-image', 'generate-videos', 'gallery', 'models', 'tools', 'backup', 'logs', 'settings',
     ])
   })
 
   it('visibleNav includes an unlocked add-on in registry order', () => {
     expect(visibleNav(['photo-editor']).map((f) => f.id)).toEqual([
-      'generate', 'generate-videos', 'gallery', 'models', 'photo-editor', 'tools', 'backup', 'logs', 'settings',
+      'generate', 'edit-image', 'generate-videos', 'gallery', 'models', 'photo-editor', 'tools', 'backup', 'logs', 'settings',
     ])
   })
 
@@ -67,7 +67,7 @@ describe('feature registry', () => {
     const groups = navGroups([])
     expect(groups.map((g) => g.group)).toEqual(['create', 'studio', 'manage'])
     expect(groups.find((g) => g.group === 'create')!.items.map((f) => f.id))
-      .toEqual(['generate', 'generate-videos', 'gallery', 'models'])
+      .toEqual(['generate', 'edit-image', 'generate-videos', 'gallery', 'models'])
     expect(groups.find((g) => g.group === 'manage')!.items.map((f) => f.id))
       .toEqual(['tools', 'backup', 'logs', 'settings'])
   })

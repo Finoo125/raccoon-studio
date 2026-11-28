@@ -14,6 +14,8 @@ export interface FaceDetailerRefs {
     scheduler: string
     denoise: number
   }
+  /** Text appended to the face pass's conditioning. Default: the skin-texture [CONCAT] below. */
+  wildcard?: string
 }
 
 /**
@@ -24,7 +26,7 @@ export interface FaceDetailerRefs {
  * Node IDs use a `det:` prefix to avoid collisions with any numeric node IDs.
  */
 export function appendFaceDetailer(wf: ComfyUIPrompt, refs: FaceDetailerRefs): void {
-  const { saveNodeId, model, clip, vae, positive, negative, sampler } = refs
+  const { saveNodeId, model, clip, vae, positive, negative, sampler, wildcard } = refs
 
   // Capture the current SaveImage image source — the detailer wraps it.
   const imageInput = wf[saveNodeId].inputs.images as [string, number]
@@ -78,7 +80,7 @@ export function appendFaceDetailer(wf: ComfyUIPrompt, refs: FaceDetailerRefs): v
       // (Impact Pack core.py) rather than replacing the scene prompt, so the
       // face redraw keeps context while pulling back natural skin texture that
       // the ReActor/GPEN restore pass tends to smooth into a plastic look.
-      wildcard: '[CONCAT]detailed skin texture, visible skin pores, natural skin tone, subsurface scattering, no makeup',
+      wildcard: wildcard ?? '[CONCAT]detailed skin texture, visible skin pores, natural skin tone, subsurface scattering, no makeup',
       cycle: 1,
       inpaint_model: false,
       noise_mask_feather: 20,

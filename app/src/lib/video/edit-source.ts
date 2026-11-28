@@ -49,7 +49,7 @@ export function editBlockReason(p: VideoGenerationParams): string | null {
  */
 export function editInstallReason(
   p: VideoGenerationParams,
-  r: { editReady: Record<H3EditKind | 'ffp', boolean>; erosReady: boolean; ref2vReady: boolean; hybridReady?: boolean; sparserefReady?: boolean },
+  r: { editReady: Record<H3EditKind | 'ffp', boolean>; erosReady: boolean; ref2vReady: boolean; hybridReady?: boolean; sparserefReady?: boolean; prismReady?: boolean },
 ): string | null {
   if (p.mode !== 'edit') return null
   // Loosely runs MiniMax's own reference route — no edit LoRA to install.
@@ -68,17 +68,18 @@ export function editInstallReason(
 
 /**
  * Why the picked checkpoint cannot render reference conditioning (References,
- * Edit), or null. Eros, the Hybrid and SparseRef15 carry ref2va's weights themselves; only
+ * Edit), or null. Eros, the Hybrid, SparseRef15 and PRISM carry ref2va's weights themselves; only
  * the Standard pick needs the separate ref2va file (`h3RefCheckpointReady`).
  */
 export function refCheckpointReason(
   p: VideoGenerationParams,
-  r: { erosReady: boolean; ref2vReady: boolean; hybridReady?: boolean; sparserefReady?: boolean },
+  r: { erosReady: boolean; ref2vReady: boolean; hybridReady?: boolean; sparserefReady?: boolean; prismReady?: boolean },
 ): string | null {
-  if (h3RefCheckpointReady(p.h3Checkpoint, { ref2v: r.ref2vReady, eros: r.erosReady, hybrid: r.hybridReady === true, sparseref: r.sparserefReady === true })) return null
+  if (h3RefCheckpointReady(p.h3Checkpoint, { ref2v: r.ref2vReady, eros: r.erosReady, hybrid: r.hybridReady === true, sparseref: r.sparserefReady === true, prism: r.prismReady === true })) return null
   if (p.h3Checkpoint === 'eros') return 'Install the 10Eros checkpoint on the Models page first.'
   if (p.h3Checkpoint === 'hybrid') return 'Install the Hybrid checkpoint on the Models page first.'
   if (p.h3Checkpoint === 'sparseref') return 'Install the SparseRef15 checkpoint on the Models page first.'
+  if (p.h3Checkpoint === 'prism') return 'Install the PRISM checkpoint on the Models page first.'
   return `${p.mode === 'edit' ? 'Edit' : 'Reference mode'} on the Standard checkpoint needs the MiniMax H3 reference model — install it on the Models page, or pick 10Eros.`
 }
 

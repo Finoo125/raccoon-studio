@@ -9,6 +9,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import DownloadModelButton from '@/components/setup/DownloadModelButton'
 import { useHardware, useOnDisk } from '@/components/setup/hooks'
 import { cn } from '@/lib/utils'
+import { PAGE_PATH } from '@/lib/workflows/preset-families'
 import {
   COMMUNITY_ROWS, NO_HARDWARE, STARTER_MODELS, fmtGb, isInstalled, recommendedFor, removalPlan,
   versionOnDiskMb, whyNot, type StarterGroup, type StarterModel,
@@ -25,7 +26,7 @@ const GROUPS: { id: StarterGroup; title: string }[] = [
 ]
 
 /** Where "Make a picture / Make a clip" goes. Preset only — no sample prompt — so Generate keeps the saved session (presetOnlyLink). */
-const openHref = (m: StarterModel) => m.opens.page === 'image' ? `/generate?workflow=${m.opens.preset}` : '/generate-videos'
+const openHref = (m: StarterModel) => m.opens.page === 'video' ? '/generate-videos' : `${PAGE_PATH[m.opens.page]}?workflow=${m.opens.preset}`
 
 const chip = 'rounded-lg border border-border bg-muted/30 px-2.5 py-1'
 

@@ -29,7 +29,6 @@ downloaded during boot, before ComfyUI starts. All default to `no`.
 | `DOWNLOAD_Z_IMAGE_TURBO` | Z Image Turbo | ~20 GB |
 | `DOWNLOAD_ANIMA` | Anima - anime-style text-to-image | ~5 GB |
 | `DOWNLOAD_ANIMA_TURBO` | Anima Turbo - same look, ~3x fewer steps | ~5 GB |
-| `DOWNLOAD_ERNIE_TURBO` | Ernie Image Turbo - fast photorealism | ~29 GB |
 | `DOWNLOAD_SDXL` | Stable Diffusion XL base 1.0 | ~7 GB |
 | `DOWNLOAD_PONY` | Pony Diffusion V6 XL | ~7 GB |
 | `DOWNLOAD_ILLUSTRIOUS` | Illustrious XL v0.1 | ~7 GB |

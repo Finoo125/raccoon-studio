@@ -185,7 +185,7 @@ export interface VideoGenerationParams {
   /**
    * MiniMax H3 only: which checkpoint the fl2va graph loads.
    *
-   * `'eros'` is TenStrip's 10Eros Max (beta6) — an H3 finetune with adult
+   * `'eros'` is TenStrip's 10Eros Max (beta7 fix1) — an H3 finetune with adult
    * character grafted in and, load-bearingly, **its own Turbo merged into the
    * weights**. That is why this is a checkpoint pick rather than another LoRA
    * slot: it replaces the base model and the whole `turbo` dial at once (see
@@ -203,13 +203,23 @@ export interface VideoGenerationParams {
    * `sparseref` (2026-10-16) is Aki7777777's SparseRef15 Hybrid (fl2va with a sparse ref2va effect on 15 blocks),
    * Partial-INT8, run with lightx2v's fl2v turbo LoRA at 1.0, 8 steps, shift 12/3 (`H3_SPARSEREF`) — the steadiest
    * face of the helper's checkpoint round.
+   *
+   * `prism` (2026-11-03) is OliviaRossi's PRISM (Singularity ref2va × 10Eros-Max), distilled, 8 steps euler/simple (the owner's pick over the card's beta57),
+   * shift 12/3, no turbo LoRA (`H3_PRISM`) — the helper's current model.
    */
-  h3Checkpoint?: 'base' | 'eros' | 'hybrid' | 'sparseref'
+  h3Checkpoint?: 'base' | 'eros' | 'hybrid' | 'sparseref' | 'prism'
+  /**
+   * PRISM renders from its W6A8 file (`H3_PRISM.compactCkpt`, 12–16 GB cards) instead of the int8 one. A machine fact,
+   * not a choice: Generate Video writes it from `prismCompactFor` (the card and the files on disk) at every Generate.
+   */
+  prismCompact?: boolean
   /**
    * A sampler in place of the checkpoint profile's own (the video helper's reseed ladder, 2026-10-18: `lcm` gave 10Eros
    * its cleanest speech). Only for checkpoints with a profile; unset = the profile's sampler.
    */
   h3Sampler?: 'euler' | 'lcm' | 'res_multistep'
+  /** A scheduler in place of the checkpoint profile's own (the video helper's reseed ladder, 2026-11-05: try 2 on PRISM). Unset = the profile's. */
+  h3Scheduler?: 'simple' | 'beta57'
   /**
    * MiniMax H3 only: which distillation LoRA to render with, instead of the
    * 20-step base. `'draft'` is 6 steps of throwaway preview for finding prompts

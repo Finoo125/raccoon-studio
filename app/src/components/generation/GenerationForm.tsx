@@ -18,26 +18,36 @@ import {
   KREA2_KROMA_LORA, KREA2_KROMA_DEFAULT,
 } from '@/lib/workflows/krea2'
 import {
-  QWEN21_PE_T2I, QWEN21_BFS_LORAS, QWEN21_EDIT_SLOTS, toggleEditChip, qwen21EditProblem, editUploadName,
-  qwen21EditLinkPatch, bfsVariantFor, jobBatchSize, pickEditTask, headSwapChipDisabled, type EditChip,
+  QWEN21_BFS_LORAS, QWEN21_EDIT_SLOTS, qwen21EditProblem, editUploadName,
+  qwen21EditLinkPatch, bfsVariantFor, jobBatchSize,
 } from '@/lib/workflows/qwen21'
-import { ERNIE_ENHANCER } from '@/lib/workflows/ernie-turbo'
 import { switchPresetParams } from '@/lib/generation/preset-switch'
-import { PRESET_GROUPS } from '@/lib/workflows/preset-families'
+import { presetsOn, presetGroupsOn, PAGE_PATH, type ImagePage } from '@/lib/workflows/preset-families'
 import { FACE_SWAP_NODE, PIXEL_BOOST_NODE } from '@/lib/workflows/face-swap'
 import { comboOptions, presetAvailable, fileInstalled, withoutPresetModels } from '@/lib/models/installed'
 import { effectiveAriaModel } from '@/lib/models/patreon'
-import { visibleForFamily, type LoraFamily } from '@/lib/models/lora-family'
+import { modelsForFamily, loraPoolFor, type LoraFamily } from '@/lib/models/lora-family'
 import { DEFAULT_LORA_PARAMS, MAX_LORAS, FREE_LORA_SLOTS, LORA_STACK_ACK_KEY } from '@/lib/workflows/lora-chain'
 import { negativePromptApplies } from '@/lib/workflows/expert-sampler'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import { useQueueStore } from '@/lib/comfyui/queue'
 import { submitPrompt } from '@/lib/comfyui/submit'
+import { interruptPrompts } from '@/lib/comfyui/cancel-video'
 import { useStudioStore } from '@/lib/generation/studio-store'
+import { v4 as uuidv4 } from 'uuid'
+import { useEditHistory, syncPictureOne, syncSeenAfter } from '@/lib/generation/edit-history'
+import { versionSeeds, MAX_VERSIONS } from '@/lib/generation/edit-versions'
+import { useEditMask } from '@/lib/generation/edit-mask-store'
+import { restorableMark } from '@/lib/generation/mask-area'
+import { arriving, chipFor, editTaskById, jobFields, pickTask, taskFallback, taskFields, taskOf, taskProblem, type EditModelId } from '@/lib/workflows/edit-tasks'
+import { BIREFNET_FILE } from '@/lib/workflows/picture-tools'
+import { HIRES_UPSCALE_MODEL } from '@/lib/workflows/hires-fix'
 import LoraSelector from './LoraSelector'
 import FaceSwapInput from './FaceSwapInput'
 import BaseImageInput from './BaseImageInput'
 import EditPicturesInput from './EditPicturesInput'
+import EditTaskGrid from './EditTaskGrid'
+import EditTaskSettings from './EditTaskSettings'
 import ControlNetInput from './ControlNetInput'
 import IpAdapterInput from './IpAdapterInput'
 import { InfoTip, Knob, SwitchTile, TileBody } from './SwitchTile'
@@ -47,7 +57,7 @@ import WildcardManager from './WildcardManager'
 import PromptHelperDialog, { PromptHelperButton } from './PromptHelper'
 import { expandWildcards, hasWildcards } from '@/lib/prompts/wildcards-expand'
 import { promptLengthWarning } from '@/lib/workflows/z-image-turbo'
-import { uploadImageBlob, uploadImageFromUrl } from '@/lib/generation/upload'
+import { pictureSize, uploadImageBlob, uploadImageFromUrl } from '@/lib/generation/upload'
 import type { WildcardLists } from '@/lib/prompts/store'
 import type { GenerationParams, LoraParam, WorkflowDefinition } from '@/types/workflow'
 import { parseGalleryLoras } from '@/lib/gallery/lora-transfer'
@@ -62,8 +72,9 @@ import { GuideChip } from '@/components/GuideLink'
 import { SimpleSteps, SimpleModelCards, SimpleMoreHint } from './SimpleSteps'
 import { simpleImageValues, advancedImageReasons, simpleShapes, shapeOf, simplePresetIds } from '@/lib/workflows/simple-values'
 
-// Persists the workflow choice and all form params across reloads (localStorage).
-const FORM_STORAGE_KEY = 'raccoon-studio:generate-form'
+// Persists the workflow choice and all form params across reloads (localStorage),
+// one saved form per picture page (ui-mode.ts lists both keys).
+const FORM_KEYS: Record<ImagePage, string> = { image: 'raccoon-studio:generate-form', edit: 'raccoon-studio:edit-image-form' }
 // Remembers that the user accepted the >2-LoRA quality warning, so the dialog is
 // a one-time gate rather than a nag on every reload. The slot count itself is
 // not persisted — sessions start at two, same as the selections.
@@ -72,17 +83,20 @@ const FORM_STORAGE_KEY = 'raccoon-studio:generate-form'
 const EXPERT_ACK_KEY = 'raccoon-studio:expert-mode-ack'
 // Every preset's own model — none of them is an Aria stand-in for another preset.
 const PRESET_MODELS = workflows.map((w) => w.baseModel)
-// Which preset a new install opens on: the setup's picture models in its order, then every other preset.
-// Not picture editing first — a session must never open on a preset that needs a picture.
-const PRESET_ORDER = [
-  ...STARTER_MODELS.flatMap((m) => (m.opens.page === 'image' && m.group !== 'edit' ? [m.opens.preset] : [])),
-  ...workflows.map((w) => w.id),
+// Which preset a page opens on: its starter models in the setup's order, then every other preset of the page.
+const presetOrder = (page: ImagePage) => [
+  ...STARTER_MODELS.flatMap((m) => (m.opens.page === page ? [m.opens.preset] : [])),
+  ...presetsOn(page).map((w) => w.id),
 ]
-// Nothing installed: open on the setup's always-recommended model — it fits every card and is the smallest download.
-const STARTER_PRESET = 'anima-turbo'
+const PRESET_ORDERS: Record<ImagePage, string[]> = { image: presetOrder('image'), edit: presetOrder('edit') }
+// Nothing installed: Generate opens on the setup's always-recommended model (it fits every card and is the
+// smallest download); Edit on its one edit model, whose Download button then stands in for Generate.
+const STARTER_PRESETS: Record<ImagePage, string> = { image: 'anima-turbo', edit: 'qwen21-edit' }
 const EDIT_INSTRUCTION_HINT = 'Say what to change, e.g. "put her in the jacket from picture 2, keep the pose"'
 
-export default function GenerationForm() {
+/** `page`: Generate Image shows the picture presets, Edit Image the instruction-edit ones; each keeps its own saved form. */
+export default function GenerationForm({ page = 'image' }: { page?: ImagePage } = {}) {
+  const pagePresets = presetsOn(page)
   const { clientId, addJob } = useQueueStore()
   const updateJob = useQueueStore((s) => s.updateJob)
   // Whether a generation is in flight (queued or running). Selecting a boolean
@@ -97,7 +111,7 @@ export default function GenerationForm() {
   const activeImageUrl = useStudioStore((s) => s.activeImageUrl)
   const searchParams = useSearchParams()
   const simple = useUiMode() === 'simple'
-  const [workflowId, setWorkflowId] = useState(workflows[0].id)
+  const [workflowId, setWorkflowId] = useState(pagePresets[0].id)
   // Seed the initially-selected workflow's defaults (e.g. the anime models'
   // quality-tag prompt + negative) so the boxes aren't blank on first load. A
   // saved session, a gallery/history prefill, or a model switch all override
@@ -110,7 +124,7 @@ export default function GenerationForm() {
     seed: -1,
     promptEnhancer: false,
     loras: DEFAULT_LORA_PARAMS.map((lora) => ({ ...lora })),
-    ...workflows[0].defaultParams,
+    ...pagePresets[0].defaultParams,
   })
   // Per-preset LoRA memory for this session: a stack that cannot load on the
   // preset being switched to is parked here and comes back on return, instead
@@ -141,7 +155,7 @@ export default function GenerationForm() {
   const cancelledRef = useRef(false)
   // Everything the three ComfyUI loaders offer; which one the active workflow
   // reads is decided by workflow.ariaModelKind: 'checkpoint' (SDXL family →
-  // CheckpointLoaderSimple), 'unet' (z-image/ernie/anima → UNETLoader), or
+  // CheckpointLoaderSimple), 'unet' (z-image/anima/krea2/qwen21 → UNETLoader), or
   // 'lora' (legacy LoraLoader). These used to be filtered to Patreon "Aria"
   // filenames, which left a checkpoint the user imported themselves invisible
   // in the Model dropdown while ComfyUI was offering it. Family filtering now
@@ -193,8 +207,8 @@ export default function GenerationForm() {
   const [krea2Builtins, setKrea2Builtins] = useState({ refusal: false, projector: false, kroma: false })
   // Whether Qwen-Image 2.1's prompt enhancer — its own 9.5 GB model in
   // text_encoders/ — is installed. Same confirm-then-inject rule as above.
-  const [qwen21EnhancerInstalled, setQwen21EnhancerInstalled] = useState(false)
-  const [ernieEnhancerInstalled, setErnieEnhancerInstalled] = useState(false)
+  // CLIPLoader's file list — what decides whether a preset's separate enhancer model (`enhancerFile`) is there.
+  const [clipNames, setClipNames] = useState<string[]>([])
   // Krea2's text encoder doubles as the Prompt Helper's built-in writer.
   const [helperOpen, setHelperOpen] = useState(false)
   // Which BFS head-swap LoRAs ComfyUI lists — the Edit preset's Head swap chip
@@ -280,7 +294,7 @@ export default function GenerationForm() {
 
   const workflow = workflows.find((w) => w.id === workflowId)!
   // What each loader can load. SDXL-family workflows swap *checkpoints*
-  // (CheckpointLoaderSimple); the diffusion families (z-image/ernie/anima) swap
+  // (CheckpointLoaderSimple); the diffusion families (z-image/anima/krea2/qwen21) swap
   // *diffusion models* (UNETLoader). The LoraLoader list is kept for the legacy
   // 'lora' kind.
   useEffect(() => {
@@ -363,18 +377,15 @@ export default function GenerationForm() {
       }
     }
     void checkSdxlVae()
-    const checkQwen21Enhancer = async () => {
+    const checkClips = async () => {
       try {
         const d = await (await fetch('/api/comfyui/object_info/CLIPLoader')).json()
-        const clips = comboOptions(d, 'CLIPLoader', 'clip_name')
-        setQwen21EnhancerInstalled(fileInstalled(QWEN21_PE_T2I, clips))
-        setErnieEnhancerInstalled(fileInstalled(ERNIE_ENHANCER, clips))
+        setClipNames(comboOptions(d, 'CLIPLoader', 'clip_name'))
       } catch {
-        setQwen21EnhancerInstalled(false)
-        setErnieEnhancerInstalled(false)
+        setClipNames([])
       }
     }
-    void checkQwen21Enhancer()
+    void checkClips()
     const checkKrea2Builtins = async () => {
       try {
         const d = await (await fetch('/api/comfyui/object_info/LoraLoader')).json()
@@ -438,28 +449,33 @@ export default function GenerationForm() {
   }, [params.expertMode, samplerNames.length])
 
   // Prefill from history strip "Regenerate".
-  // Only claim prefills naming an image workflow (or none: keep the model), and only clear what we claimed:
-  // this form is mounted on /generate while "send to Generate Videos" sets a video
-  // prefill, so clearing one we can't apply would destroy the video tab's seed
-  // before that tab ever mounts.
+  // Only claim prefills naming a preset of THIS page (or none: keep the model), and only clear what we claimed:
+  // a video prefill, or one for the other picture page, waits in the store for its own form to mount.
   useEffect(() => {
     if (!prefill) return
     if (!prefill.workflowId) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing form from the prefill store
-      setParams((p) => ({ ...p, ...prefill.params }))
+      setParams((p) => arriving(p, prefill.params))
       setPrefill(null)
       return
     }
-    const found = workflows.find((w) => w.id === prefill.workflowId)
+    const found = pagePresets.find((w) => w.id === prefill.workflowId)
     if (!found) return
-    setWorkflowId(prefill.workflowId)
-    setParams((p) => ({ ...p, ...found.defaultParams, ...prefill.params }))
+    setWorkflowId(found.id)
+    setParams((p) => arriving({ ...p, ...found.defaultParams }, prefill.params))
     arriveAdvanced(advancedImageReasons(prefill.params, found))
     setPrefill(null)
-  }, [prefill, setPrefill])
+  }, [prefill, setPrefill, pagePresets])
 
-  // Prefill from gallery "Send to Generate"
+  // Prefill from gallery "Send to Generate", /setup's "Make my first picture", Simple Models' links.
+  // A link naming another preset switches to it the way its button does — that preset's
+  // defaults (H3's 8 MP, Klein's upsampler) — before its own values go on top; setting only
+  // the id left a fresh browser on the first preset's size, prompt prefix and switches.
+  // One-shot per query: `workflow` is a dep, and a later preset click must not re-apply the link.
+  const appliedQuery = useRef<string | null>(null)
   useEffect(() => {
+    if (appliedQuery.current === searchParams.toString()) return
+    appliedQuery.current = searchParams.toString()
     const prompt = searchParams.get('prompt')
     const negative = searchParams.get('negative')
     const seed = searchParams.get('seed')
@@ -469,13 +485,11 @@ export default function GenerationForm() {
     // it replaces the pick left in the form, which is what "the wrong model" was.
     const model = searchParams.get('model')
     if (prompt || negative || seed || wf || loras) {
-      if (wf) {
-        const found = workflows.find((w) => w.id === wf || w.name.toLowerCase() === wf.toLowerCase())
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing form from URL params
-        if (found) setWorkflowId(found.id)
-      }
+      const found = wf ? pagePresets.find((w) => w.id === wf || w.name.toLowerCase() === wf.toLowerCase()) : undefined
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing form from URL params
+      if (found) setWorkflowId(found.id)
       setParams((p) => ({
-        ...p,
+        ...(found && found.id !== workflow.id ? switchPresetParams(p, workflow, found, undefined) : p),
         ...(prompt ? { prompt } : {}),
         ...(negative ? { negativePrompt: negative } : {}),
         ...(seed ? { seed: Number(seed) } : {}),
@@ -483,13 +497,12 @@ export default function GenerationForm() {
         ...(model ? { ariaModel: model === 'base' ? undefined : model } : {}),
       }))
       // A link that needs Advanced (LoRAs, a custom negative) switches to it.
-      const target = wf ? workflows.find((w) => w.id === wf || w.name.toLowerCase() === wf.toLowerCase()) : undefined
       arriveAdvanced(advancedImageReasons(
-        { loras: loras ?? undefined, ...(target && negative ? { negativePrompt: negative } : {}) },
-        target ?? workflows[0],
+        { loras: loras ?? undefined, ...(found && negative ? { negativePrompt: negative } : {}) },
+        found ?? pagePresets[0],
       ))
     }
-  }, [searchParams])
+  }, [searchParams, pagePresets, workflow])
 
   // Gallery "Send as base" → ?base=<image url>. Fetch that image and re-upload
   // it into ComfyUI's input dir as the img2img base. A plain ref guard (no
@@ -497,21 +510,24 @@ export default function GenerationForm() {
   const baseParamHandled = useRef(false)
   useEffect(() => {
     const base = searchParams.get('base')
-    if (!base || baseParamHandled.current) return
+    // img2img, inpaint and outpaint live on Generate.
+    if (page !== 'image' || !base || baseParamHandled.current) return
     baseParamHandled.current = true
     arriveAdvanced(['a starting picture'])
     void onUseBaseUrl(base)
-  }, [searchParams, onUseBaseUrl])
+  }, [searchParams, onUseBaseUrl, page])
 
-  // Gallery "Edit with Qwen" / "Character sheet" → ?workflow=qwen21-edit&ref=<image
-  // url>[&chip=sheet]. The workflow param is applied by the effect above; this
-  // one uploads the picture as picture 1. A plain ref guard, like ?base=, keeps
-  // it one-shot under StrictMode.
-  const refParamHandled = useRef(false)
+  // "Edit this picture" / "Character sheet" (gallery, canvas) → /edit-image?ref=<image
+  // url>[&workflow=qwen21-edit&chip=sheet] (editHref). The workflow param is applied by
+  // the effect above; this one uploads the picture as picture 1. The guard holds the link it
+  // handled (one-shot under StrictMode) and clears once the URL drops it: Recent's "Edit image"
+  // pushes a new ?ref= onto this same, still-mounted page.
+  const refParamHandled = useRef<string | null>(null)
   useEffect(() => {
     const ref = searchParams.get('ref')
-    if (!ref || refParamHandled.current) return
-    refParamHandled.current = true
+    if (!ref) refParamHandled.current = null
+    if (page !== 'edit' || !ref || refParamHandled.current === ref) return
+    refParamHandled.current = ref
     const sheet = searchParams.get('chip') === 'sheet'
     void (async () => {
       setPictureBusy(true)
@@ -524,10 +540,10 @@ export default function GenerationForm() {
         setPictureBusy(false)
         // One-shot: a reload or Back must not re-apply the link over what the
         // user has built since.
-        window.history.replaceState(null, '', '/generate')
+        window.history.replaceState(null, '', PAGE_PATH[page])
       }
     })()
-  }, [searchParams])
+  }, [searchParams, page])
 
   // Restore the previous session's workflow + params on mount, unless the user
   // arrived via a gallery "Send to Generate" link (those URL params win). A link
@@ -538,7 +554,7 @@ export default function GenerationForm() {
   // tiled VAE decode and job count gone).
   useEffect(() => {
     const linkId = presetOnlyLink(searchParams)
-    const linkPreset = linkId ? workflows.find((w) => w.id === linkId) : undefined
+    const linkPreset = linkId ? pagePresets.find((w) => w.id === linkId) : undefined
     const hasQuery = !linkPreset && !!(
       searchParams.get('prompt') ||
       searchParams.get('negative') ||
@@ -548,14 +564,15 @@ export default function GenerationForm() {
     )
     if (!hasQuery) {
       try {
-        const raw = localStorage.getItem(FORM_STORAGE_KEY)
+        const raw = localStorage.getItem(FORM_KEYS[page])
         if (raw) {
           const saved = JSON.parse(raw) as { workflowId?: string; params?: Partial<GenerationParams> }
           /* eslint-disable react-hooks/set-state-in-effect -- one-time restore from storage */
-          const savedPreset = workflows.find((w) => w.id === saved.workflowId)
+          // A saved pick from before Edit Image existed (Qwen Edit on Generate) is not this page's: the opening check picks.
+          const savedPreset = pagePresets.find((w) => w.id === saved.workflowId)
           if (linkPreset) {
             setWorkflowId(linkPreset.id)
-            setParams((p) => switchPresetParams({ ...p, ...saved.params }, savedPreset ?? workflows[0], linkPreset, undefined))
+            setParams((p) => switchPresetParams({ ...p, ...saved.params }, savedPreset ?? pagePresets[0], linkPreset, undefined))
           } else {
             if (savedPreset) setWorkflowId(savedPreset.id)
             if (saved.params) setParams((p) => ({ ...p, ...saved.params }))
@@ -582,13 +599,58 @@ export default function GenerationForm() {
     if (!restored) return
     try {
       localStorage.setItem(
-        FORM_STORAGE_KEY,
+        FORM_KEYS[page],
         JSON.stringify({ workflowId, params: { ...params, inputImage: undefined, baseImage: undefined, maskImage: undefined, controlNet: undefined, ipAdapter: undefined } }),
       )
     } catch {
       /* quota or unavailable — non-fatal */
     }
-  }, [restored, workflowId, params])
+  }, [restored, workflowId, params, page])
+
+  // Edit Image: picture 1 IS the History's current step. Whoever moved last wins:
+  // a new picture 1 (upload, Gallery, Regenerate) starts or moves the History;
+  // a History move (step click, undo, a kept version) replaces picture 1.
+  const pictureOne = params.qwenReferences?.[0]
+  const editHistory = useEditHistory((s) => s.history)
+  const historyHydrated = useEditHistory((s) => s.hydrated)
+  const maskMarked = useEditMask((s) => s.marked)
+  // Marking something means "edit here": Where follows the first mark (it can be set back to Whole after).
+  useEffect(() => {
+    if (!maskMarked) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- following the canvas's mark store
+    setParams((p) => (editTaskById(taskOf(p)).where !== 'either' || p.editWhere === 'area' ? p : { ...p, editWhere: 'area' }))
+  }, [maskMarked])
+  // Regenerate / Recent's reuse of an area edit: its mark goes back onto the picture it was made on.
+  // The form hands it to the canvas once, then drops it: from here on the canvas holds the mark.
+  const jobMark = page === 'edit' ? restorableMark(params) : null
+  const [jobMarkImage, jobMarkFile, jobMarkGrow, jobMarkSoft] = [jobMark?.image, jobMark?.mask, jobMark?.grow, jobMark?.soft]
+  useEffect(() => {
+    if (!jobMarkImage || !jobMarkFile) return
+    useEditMask.getState().set({ restore: { image: jobMarkImage, mask: jobMarkFile }, grow: jobMarkGrow, soft: jobMarkSoft })
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- consumed: the canvas holds the mark now
+    setParams((p) => ({ ...p, editMask: undefined, editBox: undefined, editFrom: undefined }))
+  }, [jobMarkImage, jobMarkFile, jobMarkGrow, jobMarkSoft])
+  const syncSeen = useRef<{ pictureOne?: string; currentFile?: string }>({})
+  useEffect(() => {
+    if (page === 'edit') useEditHistory.getState().hydrate()
+  }, [page])
+  useEffect(() => {
+    if (page !== 'edit' || !restored || !historyHydrated) return
+    const action = syncPictureOne(editHistory, syncSeen.current, pictureOne)
+    const store = useEditHistory.getState()
+    // A new or removed picture 1 replaces a History with real steps: one click (✕) must not lose them for good.
+    if ((action.kind === 'start' || action.kind === 'clear') && editHistory.steps.length > 1) {
+      toast(action.kind === 'start' ? 'New picture, new History' : 'History cleared', {
+        description: `The ${editHistory.steps.length} steps before it are kept until you undo or replace it again.`,
+        action: { label: 'Undo', onClick: () => useEditHistory.getState().restorePrevious() },
+      })
+    }
+    if (action.kind === 'start') store.start(action.file)
+    else if (action.kind === 'clear') store.clear()
+    else if (action.kind === 'goto') store.goTo(action.id)
+    else if (action.kind === 'follow') setParams((p) => ({ ...p, qwenReferences: [action.file, ...(p.qwenReferences ?? []).slice(1)] }))
+    syncSeen.current = syncSeenAfter(editHistory, action, pictureOne)
+  }, [page, restored, historyHydrated, editHistory, pictureOne])
 
   /**
    * Whether a model preset can be generated with right now. Takes the three
@@ -598,12 +660,14 @@ export default function GenerationForm() {
    *
    * The list is narrowed to models whose header says they *are* this family.
    * All the UNET families share one list, so an unfiltered check let a single
-   * Z-Image model light up Anima, Ernie and Krea2 as well — every preset
+   * Z-Image model light up Anima and Krea2 as well — every preset
    * colourful on an install that could render two of them. Unrecognised files
    * are excluded here while the dropdown still offers them: an unknown file may
    * be selectable, but it must not advertise a preset as ready.
    */
-  const presetOk = (baseModel: string, presetKind: WorkflowDefinition['ariaModelKind'], presetFamily?: LoraFamily) => {
+  const presetOk = (baseModel: string, presetKind: WorkflowDefinition['ariaModelKind'], presetFamily?: LoraFamily, requiredLora?: string) => {
+    // A preset that cannot render without its built-in LoRA (MOSS Edit, MOSS Turbo) waits for it too.
+    if (requiredLora && ariaLoaded && !fileInstalled(requiredLora, loraNames)) return false
     const families = presetKind === 'checkpoint' ? baseFamilies.checkpoints : baseFamilies.diffusion_models
     const names = presetKind === 'checkpoint' ? ckptNames : presetKind === 'unet' ? unetNames : loraNames
     return presetAvailable(
@@ -623,7 +687,7 @@ export default function GenerationForm() {
   // preset buttons' own rule — its base file, or an installed model of its
   // family — so it waits for the family headers as well as ComfyUI's lists.
   // A string, not an array: a locally built array as an effect dep changes every render.
-  const usablePresets = workflows.filter((w) => presetOk(w.baseModel, w.ariaModelKind, w.loraFamily)).map((w) => w.id).join(' ')
+  const usablePresets = pagePresets.filter((w) => presetOk(w.baseModel, w.ariaModelKind, w.loraFamily, w.requiredLora)).map((w) => w.id).join(' ')
   const presetChecked = useRef(false)
   const linkedPreset = useRef(searchParams.get('workflow') !== null)
   useEffect(() => {
@@ -631,15 +695,15 @@ export default function GenerationForm() {
     presetChecked.current = true
     if (linkedPreset.current || params.ariaModel) return
     const usable = (id: string) => usablePresets.split(' ').includes(id)
-    // A fresh browser has no pick of its own: `workflows[0]` is only the built-in default.
-    const next = preferredPreset(hadSession.current ? workflowId : '', PRESET_ORDER, usable, STARTER_PRESET)
+    // A fresh browser has no pick of its own: `pagePresets[0]` is only the built-in default.
+    const next = preferredPreset(hadSession.current ? workflowId : '', PRESET_ORDERS[page], usable, STARTER_PRESETS[page])
     if (!next || next === workflowId) return
     const target = workflows.find((w) => w.id === next)!
     // One-time correction once ComfyUI has answered (no set-state-in-effect
     // directive: the linter already accepts a value read off a ref).
     setWorkflowId(next)
     setParams((p) => switchPresetParams(p, workflow, target, loraStash[next]))
-  }, [restored, ariaLoaded, familiesLoaded, params.ariaModel, workflowId, usablePresets, workflow, loraStash])
+  }, [restored, ariaLoaded, familiesLoaded, params.ariaModel, workflowId, usablePresets, workflow, loraStash, page])
 
   const set = (key: keyof GenerationParams, value: unknown) =>
     setParams((p) => ({ ...p, [key]: value }))
@@ -651,6 +715,8 @@ export default function GenerationForm() {
     presetChecked.current = true
     setLoraStash((s) => ({ ...s, [workflowId]: params.loras }))
     setWorkflowId(w.id)
+    const lost = taskFallback(params, w.id)
+    if (lost) toast(`${lost.reason}: switched to Change something`)
     setParams((p) => switchPresetParams(p, workflow, w, loraStash[w.id]))
   }
 
@@ -692,8 +758,8 @@ export default function GenerationForm() {
   const showNegativePrompt = negativePromptApplies(params, workflow)
 
   // The Model picker swaps the generation model for another of the same family:
-  // SDXL-family picks a checkpoint, the diffusion families (z-image/ernie/anima/
-  // krea2) a diffusion model, the legacy lora kind a LoRA. Narrowed by each
+  // SDXL-family picks a checkpoint, the diffusion families (z-image/anima/
+  // krea2/qwen21) a diffusion model, the legacy lora kind a LoRA. Narrowed by each
   // file's own header exactly like the LoRA slots, so an unrecognised file stays
   // listed — a family we haven't fingerprinted shows too much rather than hiding
   // what the user imported.
@@ -713,7 +779,7 @@ export default function GenerationForm() {
     // selection listed whatever its family would defeat `effectiveAriaModel`
     // below, which drops a pick the *new* family's loader cannot load. With one,
     // an Anima model chosen under Anima followed the user into Illustrious.
-    const models = visibleForFamily(
+    const models = modelsForFamily(
       // The preset's own model is already the "Base X" entry below; twice is noise.
       names.filter((n) => !fileInstalled(baseModelFile, [n])),
       kind === 'checkpoint' ? baseFamilies.checkpoints : baseFamilies.diffusion_models,
@@ -732,24 +798,49 @@ export default function GenerationForm() {
   }, [kind, family, baseModelFile, baseModelInstalled, selected, ariaLoaded,
       ckptNames, unetNames, loraNames, baseFamilies])
 
-  // Qwen-Image 2.1's and Ernie's enhancers are separate models (9.5 GB / optional on
-  // the Models page): without the file the switch is shown off and disabled, and a
-  // toggle left on in a saved session is not sent — Ernie's graph would fail on it.
-  const enhancerMissing = (workflow.loraFamily === 'qwen21' && !qwen21EnhancerInstalled)
-    || (workflow.loraFamily === 'ernie' && !ernieEnhancerInstalled)
+  // A preset whose enhancer is its own model (Qwen-Image 2.1, FLUX 3 Klein — optional on
+  // the Models page): without the file the switch is shown off and disabled, and a toggle
+  // left on in a saved session is not sent.
+  const enhancerMissing = Boolean(workflow.enhancerFile) && !fileInstalled(workflow.enhancerFile!, clipNames)
 
-  const handleGenerate = useCallback(async () => {
+  // Edit Image's tools need their model listed by ComfyUI. Unreadable (ComfyUI starting) counts as
+  // ready: ComfyUI then says what is missing itself. Read again after a download (ToolDownload).
+  const [toolReady, setToolReady] = useState<Record<'upscale' | 'cut-out', boolean>>({ upscale: true, 'cut-out': true })
+  const refreshTools = useCallback(() => {
+    const listed = async (node: string, field: string, file: string) => {
+      const d = await fetch(`/api/comfyui/object_info/${node}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      return d ? fileInstalled(file, comboOptions(d, node, field)) : true
+    }
+    void Promise.all([
+      listed('UpscaleModelLoader', 'model_name', HIRES_UPSCALE_MODEL),
+      listed('LoadBackgroundRemovalModel', 'bg_removal_name', BIREFNET_FILE.name),
+    ]).then(([upscale, cutOut]) => setToolReady({ upscale, 'cut-out': cutOut }))
+  }, [])
+  useEffect(() => {
+    if (page === 'edit') refreshTools()
+  }, [page, refreshTools])
+
+  const handleGenerate = useCallback(async (opts?: { seed: number; versions: number }) => {
     // Simple renders with defaults: hidden settings never reach the job, and the
     // stored form keeps them for Advanced (spec §4). Before the form's own
     // injections below, which stay as they are.
     const p: GenerationParams = simple ? { ...params, ...simpleImageValues(workflow) } : params
-    if (!p.prompt.trim()) {
-      toast.error(workflow.referenceSlots ? 'Say what to change first' : 'Please enter a prompt')
+    // Edit Image's task says what it needs (taskProblem below); some take no words at all.
+    if (!workflow.referenceSlots && !p.prompt.trim()) {
+      toast.error('Please enter a prompt')
       return
     }
     setIsGenerating(true)
     cancelledRef.current = false
-    const count = p.jobCount ?? 1
+    // Edit Image: one Generate press = 1–4 versions sharing a group and consecutive seeds.
+    const isEdit = page === 'edit'
+    const task = editTaskById(taskOf(p))
+    // A tool (Upscale, Cut out) changes nothing between seeds: one version.
+    const count = isEdit ? (task.tool ? 1 : Math.min(MAX_VERSIONS, Math.max(1, opts?.versions ?? p.versions ?? 1))) : p.jobCount ?? 1
+    const randomSeed = () => Math.floor(Math.random() * 9999999999999)
+    const editSeeds = isEdit ? versionSeeds(opts?.seed ?? (p.seed < 0 ? randomSeed() : p.seed), count) : []
+    // The chip follows the task: a stale chip never rides along with another task (final review #2).
+    const editStamp = isEdit ? { editGroup: uuidv4(), editFrom: p.qwenReferences?.[0], ...taskFields(p, workflow.editTasks ?? []) } : {}
     const isKrea2 = workflow.loraFamily === 'krea2'
     let queued = 0
     try {
@@ -764,15 +855,43 @@ export default function GenerationForm() {
         toast.error('Upload an IP-Adapter reference image first')
         return
       }
+      // Expand / New shape stamp picture 1's border at Generate, from the picture as it is now (never a job's old one).
+      let size: { w: number; h: number } | undefined
+      if (isEdit && (task.id === 'expand' || task.id === 'new-shape') && p.qwenReferences?.[0]) {
+        try {
+          size = await pictureSize(p.qwenReferences[0])
+        } catch {
+          toast.error("Could not read picture 1's size")
+          return
+        }
+      }
       // The Edit preset needs its pictures, and the head swap its LoRA.
       if (workflow.referenceSlots) {
         const problem = qwen21EditProblem(
-          p.qwenReferences, p.editChip, bfsInstalled[bfsVariantFor(p.bfsVariant, bfsInstalled)],
-        )
+          p.qwenReferences, chipFor(task.id, workflow.editTasks ?? []), bfsInstalled[bfsVariantFor(p.bfsVariant, bfsInstalled)],
+        ) ?? taskProblem(p, { model: workflowId as EditModelId, marked: useEditMask.getState().marked, toolReady, size })
         if (problem) {
           toast.error(problem)
           return
         }
+      }
+      // Edit Image, Marked area: the canvas's mark, uploaded once for every version of this press.
+      let areaParams: Partial<GenerationParams> = {}
+      if (isEdit && task.where !== 'whole' && (task.where === 'area' || (p.editWhere ?? 'whole') === 'area')) {
+        const mark = useEditMask.getState()
+        const exported = await mark.layer?.exportMask()
+        if (!exported) {
+          toast.error('Mark an area first: paint, lasso or click it on the picture')
+          return
+        }
+        if (exported === 'all') {
+          areaParams = { editWhere: 'whole', editMask: undefined, editBox: undefined }
+        } else {
+          const editMask = await uploadImageBlob(exported.blob, `edit-mask-${uuidv4()}.png`)
+          areaParams = { editWhere: 'area', editMask, editBox: exported.box, editGrow: mark.grow, editSoft: mark.soft }
+        }
+      } else if (isEdit) {
+        areaParams = { editWhere: 'whole', editMask: undefined, editBox: undefined }
       }
       // Masked modes share one painted mask across the batch: render + upload it
       // once. Inpaint requires a painted area; outpaint derives its mask from the
@@ -796,10 +915,14 @@ export default function GenerationForm() {
         // Resolve the seed to a concrete value up front so the exact seed used is
         // recorded on the job (each job gets its own when seed === -1). buildPrompt
         // then uses it verbatim instead of rolling its own, which would be lost.
-        const seed = p.seed < 0 ? Math.floor(Math.random() * 9999999999999) : p.seed
+        const seed = isEdit ? editSeeds[i] : p.seed < 0 ? randomSeed() : p.seed
         const jobParams = {
           ...p,
           seed,
+          ...editStamp,
+          ...areaParams,
+          // Relight's setting and the Expand border; the form's own settings stay as they are.
+          ...(isEdit ? jobFields(p, size) : {}),
           ...(maskImage ? { maskImage } : {}),
           // Hi-res fix defaults off for inpaint/outpaint (it works on the full
           // image and fights a localized edit), but stays user-overridable.
@@ -827,7 +950,7 @@ export default function GenerationForm() {
             ? { krea2KromaLora: KREA2_KROMA_LORA } : {}),
           ...(isKrea2 && krea2Builtins.projector ? { krea2ProjectorLora: KREA2_PROJECTOR_LORA } : {}),
           // Qwen-Image 2.1's enhancer is its own model: confirmed, then injected.
-          ...(workflow.loraFamily === 'qwen21' && qwen21EnhancerInstalled ? { qwen21Enhancer: QWEN21_PE_T2I } : {}),
+          ...(workflow.enhancerFile && !enhancerMissing ? { enhancerFile: workflow.enhancerFile } : {}),
           ...(enhancerMissing ? { promptEnhancer: false } : {}),
           // Same guard, for the imported Aria model: every family injects this
           // into its own loader, so one that belongs to another family or whose
@@ -857,11 +980,21 @@ export default function GenerationForm() {
       setIsGenerating(false)
     }
   }, [params, simple, workflow, workflowId, clientId, addJob, faceDetailerAvailable, faceSwapAvailable,
-      pixelBoostAvailable, sdxlVaeAvailable, krea2Builtins, qwen21EnhancerInstalled, enhancerMissing, wildcardLists, ariaModel,
-      bfsInstalled])
+      pixelBoostAvailable, sdxlVaeAvailable, krea2Builtins, enhancerMissing, wildcardLists, ariaModel,
+      bfsInstalled, page, toolReady])
 
-  // Cancel the in-flight generation: stop the batch submit loop, interrupt the
-  // running prompt, drop any still-queued prompts, and mark our active jobs
+  // "Try N more" in Pick a version: the same settings again, on the next seeds. Cleared once queued,
+  // which is what greys the button meanwhile; the ref stops a new handleGenerate from sending it twice.
+  const tryMore = useEditHistory((s) => s.tryMore)
+  const tryMoreSent = useRef(tryMore)
+  useEffect(() => {
+    if (!tryMore || tryMore === tryMoreSent.current) return
+    tryMoreSent.current = tryMore
+    void handleGenerate(tryMore).finally(() => useEditHistory.getState().tryMoreDone())
+  }, [tryMore, handleGenerate])
+
+  // Cancel the in-flight generation: stop the batch submit loop, interrupt our
+  // own prompts by id (never a Film Studio render running ahead of them), drop any still-queued prompts, and mark our active jobs
   // cancelled locally (the WS handlers then ignore the late interrupt frames).
   const handleCancel = useCallback(async () => {
     cancelledRef.current = true
@@ -871,7 +1004,7 @@ export default function GenerationForm() {
     if (active.length === 0) return
 
     try {
-      await fetch('/api/comfyui/interrupt', { method: 'POST' })
+      await interruptPrompts(active.map((j) => j.promptId))
       const pendingIds = active.filter((j) => j.status === 'pending').map((j) => j.promptId)
       if (pendingIds.length > 0) {
         await fetch('/api/comfyui/queue', {
@@ -906,7 +1039,7 @@ export default function GenerationForm() {
   )
 
   // A preset the setup offers gets a one-click download in Generate's place; others keep Generate (and its plain error).
-  const missingStarter = ariaLoaded && !presetOk(workflow.baseModel, workflow.ariaModelKind, workflow.loraFamily)
+  const missingStarter = ariaLoaded && !presetOk(workflow.baseModel, workflow.ariaModelKind, workflow.loraFamily, workflow.requiredLora)
     ? starterFor(workflowId)
     : null
 
@@ -955,14 +1088,15 @@ export default function GenerationForm() {
     const isMaskMode = workflow.supportsImg2Img && !!params.baseImage
       && (params.editMode === 'inpaint' || params.editMode === 'outpaint')
     const upscale = params.upscale ?? (isMaskMode ? false : true)
-    return <SwitchTile label={label} icon={Maximize2} on={upscale} onToggle={() => set('upscale', !upscale)} hint={hint} />
+    const tile = workflow.upscaleTile ?? { label, hint }
+    return <SwitchTile label={tile.label} icon={Maximize2} on={upscale} onToggle={() => set('upscale', !upscale)} hint={tile.hint} />
   }
   // Face detailer — detect-crop-redraw-paste over faces (on by default). `simpleView`:
   // Simple turns face swap off (simple-values.ts), so a swap stored for Advanced must
   // not read as forcing the detailer there.
   const detailerTile = (label: string, hint: string, simpleView: boolean) => {
     if (!workflow.supportsDetailer) return null
-    const detailer = params.detailer ?? true
+    const detailer = params.detailer ?? workflow.defaultParams.detailer ?? true
     // `faceDetailerAvailable` is fetched from ComfyUI client-side, so the
     // server can't know it at SSR time. Gate it behind `restored` (flips true
     // in a mount-only effect) so the server HTML and the first client render
@@ -1001,56 +1135,101 @@ export default function GenerationForm() {
     <EditPicturesInput
       pictures={params.qwenReferences ?? []}
       slots={workflow.referenceSlots}
-      chip={params.editChip}
-      bfsVariant={bfsVariantFor(params.bfsVariant, bfsInstalled)}
-      bfsInstalled={bfsInstalled}
+      chip={curChip}
       busy={pictureBusy}
       lastResultUrl={activeImageUrl}
       onAddFile={(file) => void addPicture(() => uploadImageBlob(file, editUploadName()))}
       onAddUrl={(url) => void addPicture(() => uploadImageFromUrl(url, editUploadName()))}
       onRemove={(i) => setParams((p) => ({ ...p, qwenReferences: (p.qwenReferences ?? []).filter((_, j) => j !== i) }))}
-      onChip={(chip) => setParams((p) => ({ ...p, ...toggleEditChip(p.editChip, p.prompt, chip) }))}
-      onBfsVariant={(v) => set('bfsVariant', v)}
       simple={simpleView}
     />
   ) : null
-  // Simple's "What to do": one task always lit; Character sheet and Head swap write their own instruction.
-  const editTask = (task: EditChip | undefined, label: string, Icon: typeof Pencil, disabled = false, hint?: string) => (
-    <Button
-      key={label}
-      variant={params.editChip === task ? 'default' : 'outline'}
-      aria-pressed={params.editChip === task}
-      disabled={disabled}
-      title={hint}
-      className="h-auto min-w-0 flex-col gap-1 px-1 py-1.5"
-      onClick={() => setParams((p) => ({ ...p, ...pickEditTask(p.editChip, p.prompt, task) }))}
-    >
-      <Icon className="h-4 w-4" />
-      <span className="whitespace-normal text-center text-xs font-semibold leading-tight">{label}</span>
-    </Button>
-  )
+  // Edit Image's task (spec part 3): one table decides the grid, Where, the words box and the checks.
+  const curTask = editTaskById(taskOf(params))
+  const curChip = chipFor(curTask.id, workflow.editTasks ?? [])
   const anyBfs = bfsInstalled.alternative || bfsInstalled['v1.1']
+  const bfsPick = bfsVariantFor(params.bfsVariant, bfsInstalled)
+  const bfsPicker = curChip === 'bfs' && !simple ? (
+    <div className="space-y-1.5">
+      <div className="grid grid-cols-2 gap-1.5">
+        {(['alternative', 'v1.1'] as const).map((v) => (
+          <Button key={v} variant={bfsPick === v ? 'default' : 'outline'} className="h-9" aria-pressed={bfsPick === v} onClick={() => set('bfsVariant', v)}>
+            {v === 'alternative' ? 'Alternative' : 'v1.1'}
+            {!bfsInstalled[v] && <span className="text-xs opacity-70">not installed</span>}
+          </Button>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Alternative held likeness and body better in our test; v1.1 is the author&apos;s pick. Only swap in a person who has agreed to it.
+      </p>
+    </div>
+  ) : null
+  const taskGrid = workflow.referenceSlots ? (
+    <EditTaskGrid
+      model={workflowId as EditModelId}
+      task={curTask.id}
+      bfsReady={anyBfs}
+      cutOutReady={toolReady['cut-out']}
+      onToolReady={refreshTools}
+      onPick={(id) => {
+        if (editTaskById(id).tool) refreshTools()
+        setParams((p) => ({ ...p, ...pickTask(p, id, workflow.editTasks ?? []) }))
+      }}
+    >
+      {bfsPicker}
+      <EditTaskSettings task={curTask.id} model={workflowId as EditModelId} params={params} set={set} />
+    </EditTaskGrid>
+  ) : null
+  // The words box: Change something takes the instruction itself; a task's words steer its own.
+  const wordsLabel = curTask.id === 'change' ? 'Instruction' : curTask.words === 'none' ? 'What you get' : 'Add words to steer it'
+  const wordsHint = curTask.id === 'change' ? EDIT_INSTRUCTION_HINT : curTask.placeholder
+  const taskNote = `${curTask.hint}.${curTask.id === 'bfs' ? ' Only swap in a person who has agreed to it.' : ''}`
+  // Edit Image's Where (spec part 2): the whole picture, or only what is marked; a task can fix it.
+  const whereBlocked = curTask.where !== 'either'
+  const where = curTask.where === 'either' ? params.editWhere ?? 'whole' : curTask.where
+  const whereRow = workflow.referenceSlots ? (
+    <div className="space-y-1.5">
+      <SectionLabel>Where</SectionLabel>
+      <div className="grid grid-cols-2 gap-1.5">
+        <Button variant={where === 'whole' ? 'default' : 'outline'} className="h-9" aria-pressed={where === 'whole'} disabled={whereBlocked} onClick={() => set('editWhere', 'whole')}>
+          Whole picture
+        </Button>
+        <Button variant={where === 'area' ? 'default' : 'outline'} className="h-9 gap-2" aria-pressed={where === 'area'} disabled={whereBlocked} onClick={() => set('editWhere', 'area')}>
+          Marked area{maskMarked && <span className="h-2 w-2 rounded-full bg-current" title="Something is marked" />}
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {curTask.where === 'whole'
+          ? `${curTask.label} changes the whole picture.`
+          : curTask.where === 'area'
+            ? `${curTask.label} works on the marked area: mark it on the picture with the tools above it.`
+          : where === 'area'
+            ? 'Only the marked area is redrawn, at full detail; the rest stays exactly as it is. Mark it on the picture with the tools above it.'
+            : 'The whole picture can change.'}
+      </p>
+    </div>
+  ) : null
 
   // Simple's model cards (spec §2) and the shape the size reads as.
   const simpleIds = simplePresetIds(
-    PRESET_ORDER,
-    (id) => { const w = workflows.find((x) => x.id === id); return !!w && presetOk(w.baseModel, w.ariaModelKind, w.loraFamily) },
+    PRESET_ORDERS[page],
+    (id) => { const w = workflows.find((x) => x.id === id); return !!w && presetOk(w.baseModel, w.ariaModelKind, w.loraFamily, w.requiredLora) },
     workflowId,
   )
   const shape = shapeOf(params.width, params.height)
 
   return (
     <div className="space-y-3">
-      {/* Panel header */}
-      <div className="flex items-center gap-2.5">
+      {/* Panel header — wraps the guide chip and the mode switch under the title on Edit's narrower panel */}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
         <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/15 ring-1 ring-primary/25">
-          <Sparkles className="h-5 w-5 text-primary" />
+          {page === 'edit' ? <Pencil className="h-5 w-5 text-primary" /> : <Sparkles className="h-5 w-5 text-primary" />}
         </div>
         <div>
-          <h2 className="font-heading text-xl font-bold tracking-tight leading-none">Create</h2>
-          <p className="text-xs text-muted-foreground mt-1">Set up your generation</p>
+          <h2 className="font-heading text-xl font-bold tracking-tight leading-none">{page === 'edit' ? 'Edit' : 'Create'}</h2>
+          <p className="mt-1 whitespace-nowrap text-xs text-muted-foreground">{page === 'edit' ? 'Change a picture you have' : 'Set up your generation'}</p>
         </div>
-        <GuideChip slug={simple ? 'generate-image' : 'better-pictures'} className="ml-auto" />
+        <GuideChip slug={page === 'edit' ? 'edit-image' : simple ? 'generate-image' : 'better-pictures'} className="ml-auto" />
         <SimpleAdvancedSwitch />
       </div>
 
@@ -1075,49 +1254,27 @@ export default function GenerationForm() {
               },
               ...(workflow.referenceSlots
                 ? [
-                    { title: 'Pictures', body: editPictures(true) },
+                    { title: 'Pictures', body: <div className="space-y-3">{editPictures(true)}{whereRow}</div> },
+                    { title: 'What to do', body: taskGrid },
                     {
-                      title: 'What to do',
+                      title: curTask.id === 'change' ? 'What to change' : wordsLabel,
                       body: (
                         <div className="space-y-2">
-                          <div className="grid grid-cols-3 gap-1.5">
-                            {editTask(undefined, 'Change something', Pencil)}
-                            {editTask('sheet', 'Character sheet', LayoutGrid, false, 'Three full-body views of the person in picture 1')}
-                            {editTask('bfs', 'Head swap', ScanFace, headSwapChipDisabled(bfsInstalled, params.editChip),
-                              anyBfs ? 'The head from picture 2 onto picture 1' : 'Needs the BFS head-swap LoRA')}
-                          </div>
-                          {!anyBfs && (
-                            <p className="text-xs text-muted-foreground">
-                              Head swap needs the BFS head-swap LoRA: get it in Advanced on the Models page (Qwen-Image 2.1 extras).
-                            </p>
-                          )}
-                        </div>
-                      ),
-                    },
-                    {
-                      title: params.editChip ? 'What you get' : 'What to change',
-                      body: (
-                        <div className="space-y-2">
-                          {params.editChip === 'sheet' ? (
-                            <p className="text-xs text-muted-foreground">
-                              Three full-body views of the person in picture 1 (front, side and back) on a plain background. A good reference picture for a video.
-                            </p>
-                          ) : params.editChip === 'bfs' ? (
-                            <p className="text-xs text-muted-foreground">
-                              The head from picture 2, hair included, on the body, pose and light of picture 1. Only swap in a person who has agreed to it.
-                            </p>
-                          ) : (
+                          {curTask.id !== 'change' && <p className="text-xs text-muted-foreground">{taskNote}</p>}
+                          {curTask.words !== 'none' && (
                             <Textarea
-                              placeholder={EDIT_INSTRUCTION_HINT}
+                              placeholder={wordsHint}
                               className="min-h-[88px] resize-y leading-relaxed text-sm"
                               value={params.prompt}
                               onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => set('prompt', e.target.value)}
                             />
                           )}
-                          <div className="flex flex-wrap gap-2">
-                            {hiresTile('Extra sharp', 'A second, finer pass — slower')}
-                            {detailerTile('Fix faces', 'Redraws faces in detail', true)}
-                          </div>
+                          {!curTask.tool && (
+                            <div className="flex flex-wrap gap-2">
+                              {hiresTile('Extra sharp', 'A second, finer pass — slower')}
+                              {detailerTile('Fix faces', 'Redraws faces in detail', true)}
+                            </div>
+                          )}
                         </div>
                       ),
                     },
@@ -1175,19 +1332,25 @@ export default function GenerationForm() {
             ]}
           />
           <SimpleMoreHint>
-            {workflow.referenceSlots ? 'Face swap, LoRAs, the v1.1 head swap, a fixed seed and more' : 'Face swap, LoRAs, more shapes, a fixed seed and more'}
+            {[
+              workflow.supportsInputImage && 'Face swap',
+              'LoRAs',
+              (workflow.editTasks ?? []).includes('bfs') && 'the v1.1 head swap',
+              !workflow.referenceSlots && 'more shapes',
+              'a fixed seed and more',
+            ].filter(Boolean).join(', ')}
           </SimpleMoreHint>
         </div>
       ) : (
         <>
-        {/* Model preset — one card per family (PRESET_GROUPS), two to a row, the
+        {/* Model preset — one card per family (presetGroupsOn), two to a row, the
             family in use lit; its presets share the card's width. */}
         <div className="space-y-2">
           <SectionLabel>Model preset</SectionLabel>
           {/* data-tour: rung by the first-run tour's Generate step — picking a
               model is the first thing to do on this page. */}
-          <div className="grid grid-cols-2 gap-2" data-tour="/generate">
-            {PRESET_GROUPS.map((group) => {
+          <div className="grid grid-cols-2 gap-2" data-tour={PAGE_PATH[page]}>
+            {presetGroupsOn(page).map((group) => {
               const current = group.presets.some(({ w }) => w.id === workflowId)
               return (
                 <div
@@ -1203,7 +1366,7 @@ export default function GenerationForm() {
                   </p>
                   <div className="flex">
                     {group.presets.map(({ w, variant }, i) => {
-                      const available = presetOk(w.baseModel, w.ariaModelKind, w.loraFamily)
+                      const available = presetOk(w.baseModel, w.ariaModelKind, w.loraFamily, w.requiredLora)
                       return (
                         <Button
                           key={w.id}
@@ -1228,7 +1391,7 @@ export default function GenerationForm() {
           {/* The selected preset can be one that isn't installed — it is restored
               from localStorage, which outlives any reinstall. Say so here, since a
               greyed-out button the user cannot click explains nothing on its own. */}
-          {!presetOk(workflow.baseModel, workflow.ariaModelKind, workflow.loraFamily) && (
+          {!presetOk(workflow.baseModel, workflow.ariaModelKind, workflow.loraFamily, workflow.requiredLora) && (
             <p className="text-xs text-muted-foreground leading-snug">
               Greyed-out presets aren&apos;t downloaded yet.{' '}
               <Link href="/setup" className="font-medium text-foreground underline">Start here</Link>{' '}
@@ -1338,11 +1501,18 @@ export default function GenerationForm() {
 
         {/* Pictures — the Qwen-Image 2.1 Edit preset's picture to edit + references */}
         {editPictures(false)}
+        {whereRow}
+        {taskGrid && (
+          <div className="space-y-1.5">
+            <SectionLabel>What to do</SectionLabel>
+            {taskGrid}
+          </div>
+        )}
 
         {/* Prompt */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <SectionLabel>{workflow.referenceSlots ? 'Instruction' : 'Prompt'}</SectionLabel>
+            <SectionLabel>{workflow.referenceSlots ? wordsLabel : 'Prompt'}</SectionLabel>
             <div className="flex items-center gap-1">
               <PromptPresets
                 prompt={params.prompt}
@@ -1365,7 +1535,7 @@ export default function GenerationForm() {
                   disabled={enhancerMissing}
                   onClick={() => set('promptEnhancer', !params.promptEnhancer)}
                   title={enhancerMissing
-                    ? `Needs the ${workflow.loraFamily === 'ernie' ? 'Ernie' : 'Qwen-Image 2.1'} prompt enhancer — get it on the Models page`
+                    ? 'Needs the prompt enhancer for this model — get it on the Models page'
                     : 'Prompt enhancer: AI rewrites your prompt for better results'}
                   className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -1374,12 +1544,15 @@ export default function GenerationForm() {
               )}
             </div>
           </div>
-          <Textarea
-            placeholder={workflow.referenceSlots ? EDIT_INSTRUCTION_HINT : 'Describe the image you want to create...'}
-            className="min-h-[88px] resize-y leading-relaxed text-sm"
-            value={params.prompt}
-            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => set('prompt', e.target.value)}
-          />
+          {workflow.referenceSlots && curTask.id !== 'change' && <p className="text-xs text-muted-foreground">{taskNote}</p>}
+          {!(workflow.referenceSlots && curTask.words === 'none') && (
+            <Textarea
+              placeholder={workflow.referenceSlots ? wordsHint : 'Describe the image you want to create...'}
+              className="min-h-[88px] resize-y leading-relaxed text-sm"
+              value={params.prompt}
+              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => set('prompt', e.target.value)}
+            />
+          )}
           {hasWildcards(params.prompt) && (
             <button type="button" onClick={() => setPreviewSeed((n) => n + 1)}
               className="block w-full text-left text-[11px] text-muted-foreground hover:text-foreground"
@@ -1758,7 +1931,7 @@ export default function GenerationForm() {
                 <LoraSelector
                   key={i}
                   label={`LoRA ${i + 1}`}
-                  family={workflow.loraFamily}
+                  family={loraPoolFor(workflow.loraFamily)}
                   value={lora.name}
                   strength={lora.strength ?? 1}
                   onChange={(name, strength) => setParams((p) => ({
@@ -1840,8 +2013,28 @@ export default function GenerationForm() {
             </div>
           </div>)}
 
+          {/* Edit Image: versions of one edit to pick from — both modes */}
+          {page === 'edit' && (<div className="space-y-1.5">
+            <SectionLabel title="Versions of this edit to pick from">Versions</SectionLabel>
+            <div className="flex gap-1">
+              {versionSeeds(1, MAX_VERSIONS).map((n) => (
+                <Button
+                  key={n}
+                  variant={(params.versions ?? 1) === n ? 'default' : 'outline'}
+                  className="h-8 w-8 p-0 text-xs font-semibold"
+                  aria-pressed={(params.versions ?? 1) === n}
+                  disabled={Boolean(curTask.tool) && n > 1}
+                  title={curTask.tool && n > 1 ? `${curTask.label} gives the same picture every time` : undefined}
+                  onClick={() => set('versions', n)}
+                >
+                  {n}
+                </Button>
+              ))}
+            </div>
+          </div>)}
+
           {/* Job count — how many separate jobs to queue */}
-          {!simple && (<div className="space-y-1.5">
+          {!simple && page !== 'edit' && (<div className="space-y-1.5">
             <SectionLabel title="Separate jobs, queued in turn">Jobs</SectionLabel>
             <div className="flex gap-1">
               {[1, 2, 3, 4, 5, 6].map((n) => (
@@ -1893,11 +2086,13 @@ export default function GenerationForm() {
         ) : (
           <Button
             className="w-full h-11 text-base font-bold shadow-lg shadow-primary/25 transition-shadow hover:shadow-primary/40"
-            onClick={handleGenerate}
+            onClick={() => void handleGenerate()}
             disabled={isGenerating}
           >
             {isGenerating ? (
               <><Loader2 className="h-5 w-5 mr-2 animate-spin" /> Queuing...</>
+            ) : page === 'edit' ? (
+              <><Wand2 className="h-5 w-5 mr-2" /> Generate{(params.versions ?? 1) > 1 ? ` ${params.versions} versions` : ''}</>
             ) : (
               <><Wand2 className="h-5 w-5 mr-2" /> Generate {(() => { const total = (simple ? 1 : params.jobCount ?? 1) * jobBatchSize(workflow, params); return total > 1 ? `× ${total}` : '' })()}</>
             )}

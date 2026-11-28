@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 import { restartComfyUI } from '@/lib/comfyui/restart'
 import { fileKey } from '@/lib/models/download-client'
 import {
-  CIVITAI_URL, COMMUNITY_ROWS, NO_HARDWARE, STARTER_MODELS, defaultPicks, downloadPlan, fmtGb, isInstalled,
+  CIVITAI_URL, COMMUNITY_ROWS, NO_HARDWARE, STARTER_MODELS, defaultPicks, downloadPlan, downloadVersion, fmtGb, isInstalled,
   recommendedFor, versionFor, whyNot, type CommunityRow, type StarterGroup, type StarterModel, type StarterVersion,
 } from '@/lib/models/starter'
 import { PORTAL_URL, guideUrl } from '@/lib/portal'
@@ -64,7 +64,7 @@ export default function SetupPage() {
   const roomGb = hw?.freeDiskGb ?? null
   const noRoom = roomGb !== null && plan.totalMb / 1000 > roomGb
   // "Make my first picture" never lands on picture editing, which needs a picture first.
-  const installedImage = (m: StarterModel) => m.opens.page === 'image' && m.group !== 'edit' && !!onDisk && isInstalled(m, onDisk)
+  const installedImage = (m: StarterModel) => m.opens.page === 'image' && !!onDisk && isInstalled(m, onDisk)
   const recommendedImage = (['photo', 'anime'] as const).map((g) => (hw ? recommendedFor(g, hw) : null))
   const target = STARTER_MODELS.find((m) => justGot.includes(m.id) && installedImage(m))
     ?? recommendedImage.find((m) => m && installedImage(m))
@@ -167,7 +167,7 @@ export default function SetupPage() {
           <div className="mt-3.5 grid gap-2.5">
             {STARTER_MODELS.filter((m) => justGot.includes(m.id) || m.versions.some((v) => v.files.some((f) =>
               dl.transfers.some((t) => t.status === 'running' && t.key === fileKey(f))))).map((m) => {
-              const keys = ((hw ? versionFor(m, hw) : null) ?? m.versions[0]).files.map(fileKey)
+              const keys = downloadVersion(m, hw).files.map(fileKey)
               const mine = dl.transfers.filter((t) => keys.includes(t.key))
               const total = mine.reduce((n, t) => n + t.totalBytes, 0)
               const pct = dl.phase === 'done' ? 100 : total ? Math.round((mine.reduce((n, t) => n + t.receivedBytes, 0) / total) * 100) : 0
@@ -274,7 +274,7 @@ function ModelRow({ m, hw, onDisk, rec, on, locked, onToggle }: {
   const installed = !!onDisk && isInstalled(m, onDisk)
   const reason = hw ? whyNot(m, hw) : null
   const v = hw ? versionFor(m, hw) : null
-  const sizeMb = (v ?? m.versions[0]).files.reduce((n, f) => n + f.sizeMb, 0)
+  const sizeMb = (v ?? downloadVersion(m, hw)).files.reduce((n, f) => n + f.sizeMb, 0)
   const checked = installed || on
   const disabled = installed || !!reason || locked || !v
   return (

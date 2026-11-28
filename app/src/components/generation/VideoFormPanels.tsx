@@ -36,6 +36,7 @@ import {
   h3Profile,
   H3_HYBRID,
   H3_SPARSEREF,
+  H3_PRISM,
   compactRefs,
   refPictureNumber,
   H3_EROS,
@@ -127,8 +128,8 @@ const H3_CHECKPOINTS: { id: H3CheckpointId; label: string; short: string; hint: 
     id: 'eros',
     label: '10Eros Max',
     short: `uncensored finetune · always ${H3_EROS.steps} steps`,
-    hint: `An uncensored community finetune (TenStrip, beta6) with adult character grafted in from Wan 2.2, Krea 2 and LTX 2.3. Its own Turbo is already merged into the weights, so it always renders at ${H3_EROS.steps} steps and the Speed row does not apply. Works in every mode, reference included.`,
-    download: 'Adds the 10Eros Max checkpoint (21 GB)',
+    hint: `An uncensored community finetune (TenStrip, beta7 fix1) with adult character grafted in from Wan 2.2, Krea 2 and LTX 2.3. Its own Turbo is already merged into the weights, so it always renders at ${H3_EROS.steps} steps and the Speed row does not apply. Works in every mode, reference included.`,
+    download: 'Adds the 10Eros Max checkpoint (19 GB)',
   },
   {
     id: 'hybrid',
@@ -143,6 +144,13 @@ const H3_CHECKPOINTS: { id: H3CheckpointId; label: string; short: string; hint: 
     short: `steadiest face · ${H3_SPARSEREF.steps} steps`,
     hint: `Aki7777777's SparseRef15 hybrid (fl2va with a sparse reference effect) with lightx2v's turbo LoRA at ${H3_SPARSEREF.steps} steps. In the helper's 2026-10-16 round it held her face best and moved most steadily of four checkpoints. Works in every mode, reference included.`,
     download: 'Needs the SparseRef15 checkpoint (21 GB, from Civitai — sign in there and put it in models/diffusion_models) and its turbo LoRA (2 GB)',
+  },
+  {
+    id: 'prism',
+    label: 'PRISM',
+    short: `skin texture · ${H3_PRISM.steps} steps`,
+    hint: `OliviaRossi's PRISM merge (Singularity reference model × 10Eros Max). Its Turbo is merged in, so it renders at ${H3_PRISM.steps} steps without the Speed row. In the helper's 2026-11-02 test it beat SparseRef15 on skin texture and lively faces. Works in every mode, reference included.`,
+    download: 'Adds the PRISM checkpoint (20 GB; 16 GB on 12–23 GB RTX 30-series and newer cards)',
   },
 ]
 
@@ -310,7 +318,7 @@ const MODEL_CHOICES = videoWorkflows.filter((w) => w.id !== 'ltx23-director')
 
 /** T2V / I2V / Director. A page-level mode in Director's layout, a field otherwise. */
 export function ModeSwitch({ compact = false }: { compact?: boolean }) {
-  const { params, set, workflow, ref2vReady, erosReady, hybridReady, sparserefReady } = useVideoForm()
+  const { params, set, workflow, ref2vReady, erosReady, hybridReady, sparserefReady, prismReady } = useVideoForm()
   const { locked: directorLocked, loaded: addonsLoaded } = useAddonLock(LTX_DIRECTOR_ADDON)
   // Two model-bound modes, mirror images of each other. Director is the LTX
   // timeline graph, so under H3 it would silently render LTX instead; ref2v is
@@ -327,7 +335,7 @@ export function ModeSwitch({ compact = false }: { compact?: boolean }) {
   const cols = ({ 2: 'grid grid-cols-2 gap-2', 3: 'grid grid-cols-3 gap-2', 4: 'grid grid-cols-4 gap-2' } as Record<number, string>)[modes.length] ?? 'grid grid-cols-2 gap-2'
   // A stock-checkpoint edit renders the ref2va weights, an Eros one Eros — so
   // the gate follows the checkpoint actually picked.
-  const refCkptReady = h3RefCheckpointReady(params.h3Checkpoint, { ref2v: ref2vReady, eros: erosReady, hybrid: hybridReady, sparseref: sparserefReady })
+  const refCkptReady = h3RefCheckpointReady(params.h3Checkpoint, { ref2v: ref2vReady, eros: erosReady, hybrid: hybridReady, sparseref: sparserefReady, prism: prismReady })
   // Loosely needs no edit LoRA, so the mode is usable with only a reference checkpoint.
   const editUninstalled = !refCkptReady
   return (
@@ -425,7 +433,7 @@ export function modelPatch(
  * Picking another checkpoint of the model already in use changes only that.
  */
 export function ModelSwitch() {
-  const { params, setParams, workflow, erosReady, hybridReady, sparserefReady, h3BaseReady } = useVideoForm()
+  const { params, setParams, workflow, erosReady, hybridReady, sparserefReady, prismReady, h3BaseReady } = useVideoForm()
   const choices = MODEL_CHOICES
   if (params.mode === 'director' || choices.length < 2) return null
   const active = choices.find((w) => w.id === params.videoModel) ?? choices[0]
@@ -436,7 +444,7 @@ export function ModelSwitch() {
   const showCheckpoint = !isLtxWorkflow(workflow.id)
   const ckpt = H3_CHECKPOINTS.find((c) => c.id === (params.h3Checkpoint ?? 'base'))!
   const readyOf = (id: H3CheckpointId) =>
-    id === 'base' ? h3BaseReady : id === 'eros' ? erosReady : id === 'hybrid' ? hybridReady : sparserefReady
+    id === 'base' ? h3BaseReady : id === 'eros' ? erosReady : id === 'hybrid' ? hybridReady : id === 'sparseref' ? sparserefReady : prismReady
   const ckptMissing = showCheckpoint && !readyOf(ckpt.id)
 
   const pick = (w: VideoWorkflowDefinition, checkpoint?: H3CheckpointId) =>
@@ -1365,7 +1373,7 @@ export function RenderSummary() {
   // Only what changes the render, and only when it is on: a chip row that
   // always says the same thing is a chip row nobody reads.
   const chips = [
-    isLtx ? 'LTX 2.3' : h3UsesEros(params) ? '10Eros' : params.h3Checkpoint === 'hybrid' ? 'Hybrid' : params.h3Checkpoint === 'sparseref' ? 'SparseRef15' : 'H3',
+    isLtx ? 'LTX 2.3' : h3UsesEros(params) ? '10Eros' : params.h3Checkpoint === 'hybrid' ? 'Hybrid' : params.h3Checkpoint === 'sparseref' ? 'SparseRef15' : params.h3Checkpoint === 'prism' ? 'PRISM' : 'H3',
     RESOLUTION_TIERS.find((t) => t.id === (params.vramMode ?? 'high'))!.label,
     params.mode === 'edit'
       ? params.editSourceFrames ? `${(params.editSourceFrames / 24).toFixed(1)}s` : null
@@ -1554,8 +1562,8 @@ function EditPanel() {
             <FieldLabel>Start from an edited first frame (optional)</FieldLabel>
             <InfoTip>
               <p>
-                The clip&rsquo;s first frame, already changed the way you want (for example in the
-                Qwen Edit preset). The edit carries it through the whole clip.
+                The clip&rsquo;s first frame, already changed the way you want (for example on Edit
+                Image). The edit carries it through the whole clip.
               </p>
             </InfoTip>
           </div>

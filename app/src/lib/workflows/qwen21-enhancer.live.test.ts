@@ -39,7 +39,7 @@ describe.skipIf(!LIVE)('Qwen-Image 2.1 — prompt enhancer', () => {
           const seed = seed0 + s
           const full = qwen21TurboWorkflow.buildPrompt({
             prompt, width: 832, height: 1216, seed, upscale: false, detailer: false,
-            promptEnhancer: true, qwen21Enhancer: QWEN21_PE_T2I,
+            promptEnhancer: true, enhancerFile: QWEN21_PE_T2I,
           })
           // Just the enhancer: loader → TextGenerate → PreviewAny. No image.
           const wf: ComfyUIPrompt = {

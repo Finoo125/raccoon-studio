@@ -88,7 +88,7 @@ describe('face detailer runs with, and before, the face swap', () => {
     // Pony and Illustrious are absent on purpose: `faceSwap` is false in their
     // SDXL config, so the control never appears for them.
     expect(swapFamilies.map((w: WorkflowDefinition) => w.id).sort()).toEqual([
-      'ernie-turbo', 'krea2-raw', 'krea2-turbo', 'qwen21', 'qwen21-edit', 'qwen21-turbo', 'sdxl', 'z-image-turbo',
+      'h3-image', 'h3-image-edit', 'krea2-raw', 'krea2-turbo', 'moss', 'moss-edit', 'moss-turbo', 'qwen21', 'qwen21-edit', 'qwen21-turbo', 'sdxl', 'z-image-turbo',
     ])
   })
 

@@ -57,6 +57,7 @@ export interface FeatureDef {
 /** Single source of truth. Menu order = array order. */
 export const FEATURES: FeatureDef[] = [
   { id: 'generate',        label: 'Generate Image', href: '/generate',        icon: 'Wand2',             kind: 'core',  group: 'create' },
+  { id: 'edit-image',      label: 'Edit Image',     href: '/edit-image',      icon: 'Pencil',            kind: 'core',  group: 'create' },
   { id: 'generate-videos', label: 'Generate Video', href: '/generate-videos', icon: 'Clapperboard',      kind: 'core',  group: 'create' },
   { id: 'gallery',         label: 'Gallery',        href: '/gallery',         icon: 'Images',            kind: 'core',  group: 'create' },
   { id: 'models',          label: 'Models',         href: '/models',          icon: 'Package',           kind: 'core',  group: 'create' },

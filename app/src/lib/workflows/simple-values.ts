@@ -20,9 +20,15 @@ type Place = 'kept' | 'reset'
 export const IMAGE_KEYS: Record<keyof GenerationParams, Place> = {
   prompt: 'kept', width: 'kept', height: 'kept', batchSize: 'kept', upscale: 'kept', detailer: 'kept',
   ariaModel: 'kept', ariaModelStrength: 'kept',
-  sdxlVae: 'kept', krea2RefusalLora: 'kept', krea2KromaLora: 'kept', krea2ProjectorLora: 'kept', qwen21Enhancer: 'kept',
+  sdxlVae: 'kept', krea2RefusalLora: 'kept', krea2KromaLora: 'kept', krea2ProjectorLora: 'kept', enhancerFile: 'kept',
   // Simple's Edit steps show the pictures and the task; the head swap always uses the default build
-  qwenReferences: 'kept', editChip: 'kept',
+  qwenReferences: 'kept', editChip: 'kept', editTask: 'kept',
+  // Edit Image's versions show in both modes; the group stamps are filled per job by the form
+  versions: 'kept', editGroup: 'kept', editFrom: 'kept',
+  // Where shows in both modes; the mask and its box come from the canvas, grow/soft from its toolbar
+  editWhere: 'kept', editMask: 'kept', editBox: 'kept', editGrow: 'kept', editSoft: 'kept',
+  // The task settings show in both modes; the border is stamped per job
+  expandBy: 'kept', newShape: 'kept', editPad: 'kept', editRelight: 'kept', editCamera: 'kept',
   negativePrompt: 'reset', seed: 'reset', jobCount: 'reset',
   expertMode: 'reset', steps: 'reset', cfg: 'reset', sampler: 'reset', scheduler: 'reset',
   loras: 'reset', promptEnhancer: 'reset',
@@ -37,7 +43,7 @@ export const IMAGE_KEYS: Record<keyof GenerationParams, Place> = {
 export const VIDEO_KEYS: Record<keyof VideoGenerationParams, Place> = {
   prompt: 'kept', videoModel: 'kept', orientation: 'kept', durationSeconds: 'kept', fps: 'kept', vramMode: 'kept', budgetMp: 'kept',
   inputImage: 'kept', inputImageWidth: 'kept', inputImageHeight: 'kept', refImages: 'kept', refImageRoles: 'kept',
-  h3Checkpoint: 'kept', h3Sampler: 'reset', turbo: 'kept', ref2vTurbo: 'kept', continueFrom: 'kept',
+  h3Checkpoint: 'kept', prismCompact: 'kept', h3Sampler: 'reset', h3Scheduler: 'reset', turbo: 'kept', ref2vTurbo: 'kept', continueFrom: 'kept',
   mode: 'reset', seed: 'reset', seedHunt: 'reset',
   endImage: 'reset', endImageWidth: 'reset', endImageHeight: 'reset', keyframes: 'reset',
   refVideos: 'reset', refAudios: 'reset', refHiFi: 'reset', singleShot: 'reset',
@@ -66,7 +72,7 @@ export function simpleImageValues(w: WorkflowDefinition): Partial<GenerationPara
     negativePrompt: w.defaultParams.negativePrompt ?? '',
     seed: -1,
     jobCount: 1,
-    promptEnhancer: false,
+    promptEnhancer: w.defaultParams.promptEnhancer ?? false,
     bfsVariant: undefined,
     faceSwap: false,
     inputImage: undefined, faceSwapModel: undefined, faceSwapPixelBoost: undefined, faceSwapPixelBoostSize: undefined,
@@ -102,6 +108,7 @@ export function simpleVideoValues(p: VideoGenerationParams, opts: { motionReady:
     endImageHeight: undefined,
     keyframes: undefined,
     h3Sampler: undefined,
+    h3Scheduler: undefined,
     refVideos: undefined,
     refAudios: undefined,
     refHiFi: false,
@@ -161,7 +168,8 @@ export function advancedImageReasons(incoming: Partial<GenerationParams>, w: Wor
     r.push('NSFW settings')
   }
   if (w.referenceSlots && incoming.editChip === 'bfs' && incoming.bfsVariant === 'v1.1') r.push('the v1.1 head swap')
-  if (incoming.promptEnhancer) r.push('the prompt enhancer')
+  // Simple renders with the preset's own default (FLUX 3 Klein keeps its upsampler on), so only a difference counts.
+  if (incoming.promptEnhancer !== undefined && incoming.promptEnhancer !== (w.defaultParams.promptEnhancer ?? false)) r.push('the prompt enhancer')
   return once(r)
 }
 

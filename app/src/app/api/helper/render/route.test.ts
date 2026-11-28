@@ -6,7 +6,7 @@ vi.mock('@/lib/settings/settings', () => ({ getSettings: () => ({ comfyuiBaseUrl
 
 import { POST } from './route'
 import { GET } from './[promptId]/route'
-import { H3_SPARSEREF } from '@/lib/workflows/minimax-h3'
+import { H3_PRISM, H3_SPARSEREF } from '@/lib/workflows/minimax-h3'
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
@@ -40,6 +40,25 @@ describe('POST /api/helper/render', () => {
     const res = await post(body)
     expect(res.status).toBe(409)
     expect((await res.json()).missing).toEqual([H3_SPARSEREF.ckpt, H3_SPARSEREF.lora.name])
+  })
+
+  it('flushes ComfyUI before a second H3 job, through the shared server-side check', async () => {
+    delete (globalThis as { __raccoonSubmitState?: unknown }).__raccoonSubmitState
+    comfy([H3_SPARSEREF.ckpt], [H3_SPARSEREF.lora.name])
+    await post(body)
+    await post(body)
+    const urls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([u]) => u as string)
+    expect(urls.filter((u) => u.endsWith('/free'))).toHaveLength(1)
+    delete (globalThis as { __raccoonSubmitState?: unknown }).__raccoonSubmitState
+  })
+
+  it('renders PRISM from its W6A8 file when that is the one installed, on the same seed', async () => {
+    comfy([H3_PRISM.compactCkpt], [])
+    const res = await post({ ...body, params: { ...body.params, h3Checkpoint: 'prism' } })
+    expect(await res.json()).toEqual({ promptId: 'abc', seed: 5 })
+    const sent = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.find(([u]) => String(u).endsWith('/prompt'))!
+    const graph = JSON.parse(String(sent[1].body)).prompt as Record<string, { class_type: string; inputs: Record<string, unknown> }>
+    expect(Object.values(graph).find((n) => n.class_type === 'UNETLoader')?.inputs.unet_name).toBe(H3_PRISM.compactCkpt)
   })
 
   it('refuses an invalid payload with 400', async () => {

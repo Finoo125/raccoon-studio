@@ -119,3 +119,24 @@ describe('POST/PATCH /api/comfyui/[...path] - video writer lock', () => {
     expect(upstream).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('POST /api/comfyui/prompt - the server-side H3 flush', () => {
+  const submit = (graph: unknown) =>
+    POST(new NextRequest('http://localhost:3000/api/comfyui/prompt', { method: 'POST', body: JSON.stringify({ prompt: graph, client_id: 'b' }) }), {
+      params: Promise.resolve({ path: ['prompt'] }),
+    })
+  beforeEach(() => { delete (globalThis as { __raccoonSubmitState?: unknown }).__raccoonSubmitState })
+
+  it('flushes ComfyUI before a second H3 job and relays the answer', async () => {
+    upstream.mockImplementation(async () => new Response('{"prompt_id":"p","node_errors":{}}', { headers: { 'Content-Type': 'application/json' } }))
+    const h3 = { '5': { class_type: 'MiniMaxH3ImageToVideo', inputs: {} } }
+    await submit(h3)
+    const res = await submit(h3)
+    expect(upstream.mock.calls.map(([u]) => u)).toEqual([
+      'http://127.0.0.1:8188/prompt', 'http://127.0.0.1:8188/free', 'http://127.0.0.1:8188/prompt',
+    ])
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ prompt_id: 'p', node_errors: {} })
+    delete (globalThis as { __raccoonSubmitState?: unknown }).__raccoonSubmitState
+  })
+})

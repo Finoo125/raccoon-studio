@@ -1,0 +1,48 @@
+{
+  "h:save": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "images/H3IMAGE/%year%-%month%-%day%/%hour%%minute%%second%-H3IMAGE_",
+      "images": ["h:decode", 0]
+    }
+  },
+  "h:unet": {
+    "class_type": "UNETLoader",
+    "inputs": { "unet_name": "minimax_h3_image_pruned_int8_convrot.safetensors", "weight_dtype": "default" }
+  },
+  "h:clip": {
+    "class_type": "CLIPLoader",
+    "inputs": { "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "type": "minimax", "device": "default" }
+  },
+  "h:vae": {
+    "class_type": "VAELoader",
+    "inputs": { "vae_name": "minimax_h3_image_vae_fp16.safetensors" }
+  },
+  "h:cond": {
+    "class_type": "MiniMaxH3ImageConditioning",
+    "inputs": { "clip": ["h:clip", 0], "vae": ["h:vae", 0], "prompt": "", "width": 1664, "height": 2496 }
+  },
+  "h:neg": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": { "conditioning": ["h:cond", 0] }
+  },
+  "h:sampler": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["h:unet", 0],
+      "seed": 0,
+      "steps": 6,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1,
+      "positive": ["h:cond", 0],
+      "negative": ["h:neg", 0],
+      "latent_image": ["h:cond", 1]
+    }
+  },
+  "h:decode": {
+    "class_type": "VAEDecode",
+    "inputs": { "samples": ["h:sampler", 0], "vae": ["h:vae", 0] }
+  }
+}

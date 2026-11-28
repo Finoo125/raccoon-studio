@@ -2,7 +2,7 @@
  * Default prompt-box text for the anime/illustration families. These pre-fill the
  * positive/negative boxes when a model is selected so the user starts from that
  * model's quality-tag convention; they stay fully editable. Photoreal families
- * (SDXL base, Z-Image, Ernie) don't use them.
+ * (SDXL base, Z-Image) don't use them.
  *
  * The conventions differ per family, so they're split:
  *  - ANIME_* — clean Danbooru quality tags ("masterpiece, best quality, …").

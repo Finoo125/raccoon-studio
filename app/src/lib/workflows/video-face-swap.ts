@@ -127,7 +127,7 @@ export function pendingPost(
 }
 
 /** `LoadVideo`'s `file` value for a clip, annotated when it lives in output/. */
-function videoFile(clip: VideoSource): string {
+export function videoFile(clip: VideoSource): string {
   return clip.location === 'output' ? `${clip.file} [output]` : clip.file
 }
 

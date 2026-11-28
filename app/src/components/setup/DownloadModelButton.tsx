@@ -6,7 +6,7 @@ import { useEffect } from 'react'
 import { Download, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useFileDownloads, useHardware, useOnDisk } from '@/components/setup/hooks'
-import { NO_HARDWARE, downloadPlan, fmtGb, versionFor, whyNot, type StarterModel } from '@/lib/models/starter'
+import { downloadPlan, downloadVersion, fmtGb, whyNot, type StarterModel } from '@/lib/models/starter'
 
 /**
  * Stands in for Generate when the picked model is not downloaded: fetches the
@@ -23,7 +23,7 @@ export default function DownloadModelButton({ model, className, compact = false 
   const { onDisk, unknown, reload } = useOnDisk()
   const dl = useFileDownloads()
   // Too big for the card is still allowed — said below the button, not refused.
-  const version = versionFor(model, hw ?? NO_HARDWARE) ?? model.versions[model.versions.length - 1]
+  const version = downloadVersion(model, hw)
   const plan = downloadPlan([version], onDisk ?? new Set())
   const tooBig = hw ? whyNot(model, hw) : null
 

@@ -214,6 +214,24 @@ export const MINIMAX_H3_ASSETS: ModelAsset[] = [
     optional: true,
   },
   {
+    /** OliviaRossi's PRISM merge (`H3_PRISM`), the card's UPD5 "best out-of-the-box" file. Distilled: no LoRA needed. */
+    name: 'PRISM_DMAD_PDMD_int8.safetensors',
+    folder: 'diffusion_models',
+    sizeMb: 20285,
+    url: 'https://huggingface.co/OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM/resolve/main/PRISM_DMAD_PDMD_int8.safetensors',
+    source: 'OliviaRossi (Singularity × 10Eros-Max PRISM merge) — optional, enables the PRISM checkpoint',
+    optional: true,
+  },
+  {
+    /** PRISM's W6A8 sibling (`H3_PRISM.compactCkpt`), what 12–16 GB cards render (owner, 2026-11-27). Core w6a8_int8. */
+    name: 'PRISM_DMAD_PDMD_w6a8_g32.safetensors',
+    folder: 'diffusion_models',
+    sizeMb: 15901,
+    url: 'https://huggingface.co/OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM/resolve/main/PRISM_DMAD_PDMD_w6a8_g32.safetensors',
+    source: 'OliviaRossi (PRISM, W6A8 for low-VRAM cards) — optional, the PRISM file for 12–16 GB cards',
+    optional: true,
+  },
+  {
     name: 'minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors',
     folder: 'loras',
     sizeMb: 1956,
@@ -287,7 +305,7 @@ export const MINIMAX_H3_ASSETS: ModelAsset[] = [
   },
   {
     /**
-     * TenStrip's **10Eros Max**, beta6 — an uncensored H3 finetune that keeps
+     * TenStrip's **10Eros Max**, beta7 fix1 — an uncensored H3 finetune that keeps
      * base-model behaviour, built by grafting character data out of Wan 2.2,
      * Krea 2 and LTX 2.3 onto H3's attention layers at a level the author says
      * leaves its visual and audio quality alone (his `h3_graft_methodology.md`
@@ -299,6 +317,14 @@ export const MINIMAX_H3_ASSETS: ModelAsset[] = [
      *   already in the weights, so the Draft/Fast LoRAs must NOT be stacked on
      *   top. `H3_EROS` is the profile that replaces them, and the video form's
      *   Speed row retires while this is selected.
+     * - **beta7 fix1 replaced beta6 on 2026-11-24** (owner's call; see
+     *   `H3_EROS`), downloaded as LokkenJP's learned W6/INT8 HQ quant: 18.7 GB,
+     *   3 GB under beta6, and the file the card's recommended workflow loads. It
+     *   mixes W6 g16 (QKV/FC1 of blocks 2–46, `w6a8_int8`) with INT8 ConvRot and
+     *   loads on core ComfyUI 0.45.3. Card shift 12/3, in `H3_EROS.shift`.
+     *   ⚠️ Lokken moved it under `Older_ErosMax/beta7fix1/` when v1.0 came out
+     *   (sha256 9587173…, unchanged). If it goes, TenStrip's own
+     *   `…beta7_fix1-native_int8_protected_edges_HQ` (22.9 GB, untested) is the fallback.
      * - **beta6 replaced beta5 on 2026-10-14** (owner's pick from a 3-way
      *   test against beta5 and the Hybrid: brighter, sharper, same speed —
      *   see `H3_EROS`). Its card samples at shift 10/3, which `H3_EROS.shift`
@@ -340,11 +366,11 @@ export const MINIMAX_H3_ASSETS: ModelAsset[] = [
      * — the Wan 2.2, Krea 2 and LTX 2.3 community licences covering the
      * character each contributed. Linked, never mirrored, like everything here.
      */
-    name: '10Eros_Max_h3_8stepTURBO_beta6_int8.safetensors',
+    name: '10Eros_Max_h3_8stepTURBO_beta7_fix1_activation_learned_HQ.safetensors',
     folder: 'diffusion_models',
-    sizeMb: 21710,
-    url: 'https://huggingface.co/TenStrip/10Eros-Max/resolve/main/10Eros_Max_h3_8stepTURBO_beta6_int8.safetensors',
-    source: 'TenStrip/10Eros-Max — optional, uncensored finetune with Turbo built in',
+    sizeMb: 18734,
+    url: 'https://huggingface.co/LokkenJP/TenEros_Max_optimized_learned/resolve/main/Older_ErosMax/beta7fix1/10Eros_Max_h3_8stepTURBO_beta7_fix1_activation_learned_HQ.safetensors',
+    source: "LokkenJP's quant of TenStrip/10Eros-Max beta7 fix1 — optional, uncensored finetune with Turbo built in",
     optional: true,
   },
   {

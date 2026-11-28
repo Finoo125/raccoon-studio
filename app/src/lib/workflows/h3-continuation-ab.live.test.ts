@@ -71,7 +71,7 @@ const params = (over: Partial<VideoGenerationParams> = {}): VideoGenerationParam
   prompt: BRIEFS[BRIEF],
   mode: 't2v',
   videoModel: 'minimax-h3',
-  h3Checkpoint: 'eros',
+  h3Checkpoint: (process.env.H3_CAB_CKPT ?? 'eros') as VideoGenerationParams['h3Checkpoint'],
   orientation: 'landscape',
   durationSeconds: 5,
   fps: 24,

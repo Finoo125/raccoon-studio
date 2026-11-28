@@ -4,7 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { toast } from 'sonner'
 import { videoWorkflows, supportsSeedHunt, isLtxWorkflow } from '@/lib/workflows/video-index'
 import { useQueueStore } from '@/lib/comfyui/queue'
-import { useStudioStore } from '@/lib/generation/studio-store'
+import { useStudioStore, type StudioPrefill } from '@/lib/generation/studio-store'
+import { saveInto } from '@/lib/generation/helper-render'
 import { unloadWriter, type EnhanceArgs } from '@/lib/comfyui/useCinematicEnhance'
 import { submitPrompt } from '@/lib/comfyui/submit'
 import { cancelVideoJobs } from '@/lib/comfyui/cancel-video'
@@ -17,8 +18,8 @@ import type { EnhanceSettingsValues } from '@/lib/comfyui/enhance-settings'
 import type { H3CheckpointId, H3KeyframeSlot, VideoGenerationParams } from '@/types/video-workflow'
 import { inputViewUrl } from '@/lib/generation/upload'
 import { downscaleFileToB64 } from '@/lib/generation/image-b64'
-import { useOnDisk } from '@/components/setup/hooks'
-import { H3_STOCK_CKPT, videoFilesFor, videoStarterFor, type StarterModel } from '@/lib/models/starter'
+import { useHardware, useOnDisk } from '@/components/setup/hooks'
+import { H3_STOCK_CKPT, prismCompactFor, videoFilesFor, videoStarterFor, type StarterModel } from '@/lib/models/starter'
 import { assetInstalled } from '@/lib/models/ltx23-assets'
 import {
   H3_TURBO,
@@ -28,6 +29,7 @@ import {
   H3_EROS,
   H3_HYBRID,
   H3_SPARSEREF,
+  H3_PRISM,
   H3_EDIT,
   H3_EDIT_FFP_LORA,
   H3_KEYFRAME_SLOTS,
@@ -130,6 +132,7 @@ function useVideoFormState() {
   const [erosReady, setErosReady] = useState(false)
   const [hybridReady, setHybridReady] = useState(false)
   const [sparserefReady, setSparserefReady] = useState(false)
+  const [prismReady, setPrismReady] = useState(false)
   const [realismReady, setRealismReady] = useState(false)
   const { locked: directorLocked, loaded: addonsLoaded } = useAddonLock(LTX_DIRECTOR_ADDON)
   const [editReady, setEditReady] = useState<Record<H3EditKind | 'ffp', boolean>>({ vfx: false, style: false, head: false, ffp: false })
@@ -142,6 +145,8 @@ function useVideoFormState() {
   // Seed hunt batch size; 0 = off. Form-local on purpose: `seedHunt` is a per-job
   // flag, so it must never reach the persisted `params` or a rerun.
   const [huntCount, setHuntCount] = useState(0)
+  // A Video Helper link's film folder and shot name for the next renders; form-local like huntCount (never persisted).
+  const [helperSave, setHelperSave] = useState<StudioPrefill['helperSave']>()
   const [restored, setRestored] = useState(false)
   // The restore found a saved session — only then is the opening pick someone's choice to keep.
   const hadSession = useRef(false)
@@ -165,8 +170,14 @@ function useVideoFormState() {
   // restarted after every setup download, so disk and engine agree). Before
   // this, LTX 2.3 had no install check at all and failed as raw ComfyUI JSON.
   const { onDisk } = useOnDisk()
+  const { hw } = useHardware()
+  // The PRISM files ComfyUI lists (null = not asked yet): what a render can load, so it decides over the disk scan,
+  // which is unknown with a hand-written extra_model_paths.yaml.
+  const [prismListed, setPrismListed] = useState<Set<string> | null>(null)
+  // 12–16 GB cards render PRISM's W6A8 file, 24 GB and up the int8 one (owner, 2026-11-27).
+  const prismCompact = prismCompactFor(hw, prismListed?.size ? prismListed : onDisk)
   const h3Ckpt = params.h3Checkpoint
-  const neededFiles = videoFilesFor(workflow.id, h3Ckpt, effectiveMode)
+  const neededFiles = videoFilesFor(workflow.id, h3Ckpt, effectiveMode, prismCompact)
   const missingNames = onDisk ? neededFiles.filter((f) => !onDisk.has(f)) : []
   const videoMissing: { files: string[]; model: StarterModel | null } | null =
     missingNames.length ? { files: missingNames, model: videoStarterFor(workflow.id, h3Ckpt) } : null
@@ -174,8 +185,8 @@ function useVideoFormState() {
   const h3BaseReady = !onDisk || onDisk.has(H3_STOCK_CKPT)
 
   // Open on a model this install has (spec §2.1): the saved pick if it can run,
-  // else H3 Hybrid, then 10Eros Max, then stock H3, then LTX; with none of them
-  // installed, Hybrid — the setup's recommendation — whose Download button then
+  // else H3 PRISM, then Hybrid, then 10Eros Max, then stock H3, then LTX; with none
+  // of them installed, PRISM — the setup's recommendation — whose Download button then
   // stands in for Generate. Waits for the UNETLoader answer so its "file gone →
   // base" reset cannot land after this and undo the pick.
   const videoChecked = useRef(false)
@@ -183,11 +194,11 @@ function useVideoFormState() {
     if (videoChecked.current || !restored || !onDisk || !unetAnswered || params.mode === 'director') return
     videoChecked.current = true
     const has = (id: string, ckpt?: H3CheckpointId) =>
-      videoFilesFor(id, ckpt, params.mode).every((f) => onDisk.has(f))
+      videoFilesFor(id, ckpt, params.mode, prismCompact).every((f) => onDisk.has(f))
     // A fresh browser has no pick of its own: LTX is only the built-in default.
     if (hadSession.current && has(workflow.id, h3Ckpt)) return
     const picks: { id: string; ckpt?: H3CheckpointId }[] = [
-      { id: 'minimax-h3', ckpt: 'hybrid' }, { id: 'minimax-h3', ckpt: 'eros' }, { id: 'minimax-h3', ckpt: 'base' }, { id: 'ltx23' },
+      { id: 'minimax-h3', ckpt: 'prism' }, { id: 'minimax-h3', ckpt: 'hybrid' }, { id: 'minimax-h3', ckpt: 'eros' }, { id: 'minimax-h3', ckpt: 'base' }, { id: 'ltx23' },
     ]
     const next = picks.find((p) => has(p.id, p.ckpt)) ?? picks[0]
     const w = videoWorkflows.find((x) => x.id === next.id)!
@@ -198,7 +209,7 @@ function useVideoFormState() {
       ...(w.id === p.videoModel ? {} : { ...w.defaultParams, videoModel: w.id, mode: p.mode }),
       ...(next.ckpt ? { h3Checkpoint: next.ckpt } : {}),
     }))
-  }, [restored, onDisk, unetAnswered, params.mode, workflow.id, h3Ckpt])
+  }, [restored, onDisk, unetAnswered, params.mode, workflow.id, h3Ckpt, prismCompact])
 
   // Keep the timeline's clock matching the form's — duration and fps are form
   // controls, but the timeline ruler and the serializer's frame maths both read
@@ -361,13 +372,21 @@ function useVideoFormState() {
         if (Array.isArray(names) && !sparseref) {
           setParams((p) => (p.h3Checkpoint === 'sparseref' ? { ...p, h3Checkpoint: 'base' } : p))
         }
+        // PRISM (the video helper's current model) is a sixth, same reset — either of its files.
+        const listed = [H3_PRISM.ckpt, H3_PRISM.compactCkpt].filter((f) => assetInstalled(f, installed))
+        if (Array.isArray(names)) setPrismListed(new Set(listed))
+        const prism = Array.isArray(names) && listed.length > 0
+        setPrismReady(prism)
+        if (Array.isArray(names) && !prism) {
+          setParams((p) => (p.h3Checkpoint === 'prism' ? { ...p, h3Checkpoint: 'base' } : p))
+        }
         // `mode` is persisted, so a session saved where reference mode could run
         // would restore into a mode whose button is now disabled, with no way
         // back to it in the UI. Same reasoning as the Director add-on guard below.
         // After the checkpoint resets above, so it judges the pick that remains:
         // Eros and the Hybrid serve reference mode without the stock ref2va file.
         if (Array.isArray(names)) setParams((p) => (p.mode === 'ref2v' &&
-          !h3RefCheckpointReady(p.h3Checkpoint, { ref2v: ready, eros, hybrid, sparseref }) ? { ...p, mode: 't2v' } : p))
+          !h3RefCheckpointReady(p.h3Checkpoint, { ref2v: ready, eros, hybrid, sparseref, prism }) ? { ...p, mode: 't2v' } : p))
       })
       .catch(() => {})
       .finally(() => { if (alive) setUnetAnswered(true) })
@@ -454,6 +473,8 @@ function useVideoFormState() {
     // by design — see its declaration). Applied unconditionally when present:
     // a same-route Continue keeps the previous hunt's size otherwise.
     if (prefill.huntCount !== undefined) setHuntCount(prefill.huntCount)
+    // Any other prefill (a gallery Send to, the next link) ends the last link's save target.
+    setHelperSave(prefill.helperSave)
     setPrefill(null)
   }, [prefill, setPrefill])
 
@@ -631,7 +652,7 @@ function useVideoFormState() {
   }
 
   // Every path into Edit lands here before Generate: the button, the toast.
-  const editBlock = editBlockReason(renderParams) ?? editInstallReason(renderParams, { editReady, erosReady, ref2vReady, hybridReady, sparserefReady })
+  const editBlock = editBlockReason(renderParams) ?? editInstallReason(renderParams, { editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady })
 
   const handleGenerate = useCallback(async () => {
     // Simple renders with defaults (spec §4); the stored form keeps its values.
@@ -644,7 +665,7 @@ function useVideoFormState() {
       toast.error('Upload a start or end frame for image-to-video')
       return
     }
-    const blocked = editBlockReason(p) ?? editInstallReason(p, { editReady, erosReady, ref2vReady, hybridReady, sparserefReady })
+    const blocked = editBlockReason(p) ?? editInstallReason(p, { editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady })
     if (blocked) {
       toast.error(blocked)
       return
@@ -656,7 +677,7 @@ function useVideoFormState() {
     // The mode button greys out on a pick that cannot serve reference mode, but
     // switching the checkpoint while IN reference mode leaves the mode set —
     // say what to install instead of letting ComfyUI 400 on a missing file.
-    const refBlocked = p.mode === 'ref2v' ? refCheckpointReason(p, { erosReady, ref2vReady, hybridReady, sparserefReady }) : null
+    const refBlocked = p.mode === 'ref2v' ? refCheckpointReason(p, { erosReady, ref2vReady, hybridReady, sparserefReady, prismReady }) : null
     if (refBlocked) {
       toast.error(refBlocked)
       return
@@ -680,6 +701,8 @@ function useVideoFormState() {
         // which is what lets the winner's seed reproduce the clip that was picked.
         const jobParams: VideoGenerationParams = {
           ...p,
+          // A machine fact, never taken from a reused job: which PRISM file this computer renders.
+          prismCompact,
           seed: seed + i,
           seedHunt: n > 1,
           // The timeline is edited in its own panel, so it is read from the store
@@ -698,6 +721,7 @@ function useVideoFormState() {
             : {}),
         }
         const prompt = workflow.buildPrompt(jobParams)
+        if (helperSave && workflow.id === 'minimax-h3') saveInto(prompt, helperSave.folder, helperSave.name)
         // preview_method:'auto' tells ComfyUI to emit live latent (noise) preview
         // frames during sampling — same as the image tab.
         const prompt_id = await submitPrompt({ prompt, client_id: clientId, extra_data: { preview_method: 'auto' } })
@@ -706,14 +730,14 @@ function useVideoFormState() {
       toast.success(
         huntCount > 0
           ? `Queued ${n} candidates — pick one when they land.`
-          : 'Queued — rendering video (this takes a few minutes)…',
+          : `Queued — rendering video (this takes a few minutes)…${helperSave && workflow.id === 'minimax-h3' ? ` It saves to ${helperSave.folder}${helperSave.name ? ` as ${helperSave.name}` : ''}.` : ''}`,
       )
     } catch (e) {
       toast.error(`Generation failed: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setIsGenerating(false)
     }
-  }, [params, simple, motionReady, realismReady, workflow, clientId, addJob, huntCount, editReady, erosReady, ref2vReady, hybridReady, sparserefReady])
+  }, [params, simple, motionReady, realismReady, workflow, clientId, addJob, huntCount, helperSave, editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady, prismCompact])
 
   // Cancel the in-flight render, or the whole candidate batch during a seed hunt.
   const handleCancel = useCallback(async () => {
@@ -732,7 +756,7 @@ function useVideoFormState() {
   return {
     workflow, params, set, setParams,
     settings, onSettingChange, applySettings, options,
-    faceIdReady, motionReady, turboReady, ref2vReady, erosReady, hybridReady, sparserefReady, realismReady, editReady,
+    faceIdReady, motionReady, turboReady, ref2vReady, erosReady, hybridReady, sparserefReady, prismReady, realismReady, editReady,
     videoMissing, h3BaseReady, onDisk, simple, renderParams,
     editBlock, seedPreview, setSeedPreview,
     setImageB64, setEndImageB64,

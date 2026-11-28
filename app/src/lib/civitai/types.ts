@@ -86,7 +86,7 @@ export const CIVITAI_BASE_MODELS: { group: string; models: string[] }[] = [
     group: 'Runs in Raccoon Studio',
     models: [
       'Illustrious', 'SDXL 1.0', 'Pony', 'NoobAI',
-      'Krea 2', 'Anima', 'ZImageTurbo', 'ZImageBase', 'Ernie',
+      'Krea 2', 'Anima', 'ZImageTurbo', 'ZImageBase',
       'MiniMax H3', 'LTXV 2.3',
     ],
   },

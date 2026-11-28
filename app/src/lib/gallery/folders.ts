@@ -64,3 +64,27 @@ export function buildFolders(images: GalleryImage[]): GalleryFolder[] {
     }))
     .sort((a, b) => b.key.localeCompare(a.key))
 }
+
+/**
+ * The folder each model saves into (output/<images or video>/<folder>/<day>/) and its name in the Gallery's model
+ * filter. The scanner records that folder as `metadata.workflow` and the filter matches it exactly. A test checks
+ * every save folder in the app is listed here, so a new model cannot go unfilterable again.
+ */
+export const PRESET_FOLDERS: Record<'image' | 'video', [folder: string, label: string][]> = {
+  image: [
+    ['Anima', 'Anima'], ['KREA2', 'Krea2'], ['QWEN21', 'Qwen-Image 2.1'], ['MOSS', 'MOSS'], ['KLEIN', 'FLUX 3 Klein'],
+    ['H3IMAGE', 'MiniMax H3 Image'], ['ZIT', 'Z-Image Turbo'], ['SDXL', 'SDXL'], ['EDIT', 'Edit Image tools'],
+    ['FilmStudio', 'Film Studio'],
+  ],
+  video: [['MinimaxH3', 'MiniMax H3'], ['LTX23', 'LTX 2.3'], ['FaceSwap', 'Face swap'], ['FilmStudio', 'Film Studio']],
+}
+
+/**
+ * The model filter's choices: every known folder (so the others stay pickable while one is filtered), then any other
+ * folder the loaded items come from (a Video Helper film's, one of your own), under its folder name.
+ */
+export function presetChoices(media: 'image' | 'video', seen: (string | undefined)[]): [folder: string, label: string][] {
+  const known = PRESET_FOLDERS[media]
+  const extra = [...new Set(seen)].filter((w): w is string => !!w && !known.some(([f]) => f === w)).sort()
+  return [...known, ...extra.map((w): [string, string] => [w, w])]
+}

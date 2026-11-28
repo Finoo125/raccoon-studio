@@ -119,9 +119,20 @@ export const H3_TURBO_LORA = H3_TURBO.draft.lora
 export const H3_REF2VA_CKPT = 'minimax_h3_ref2va_pruned_int8_convrot.safetensors'
 
 /**
- * TenStrip's 10Eros Max (beta6 since 2026-10-14; beta5 from 2026-09-13, beta4
- * before) — an alternative fl2va checkpoint, offered beside the stock one in
- * the video form.
+ * TenStrip's 10Eros Max (beta7 fix1 since 2026-11-24; beta6 from 2026-10-14,
+ * beta5 from 2026-09-13, beta4 before) — an alternative fl2va checkpoint,
+ * offered beside the stock one in the video form.
+ *
+ * **beta7 fix1 replaced beta6 on 2026-11-24** (owner's call), as LokkenJP's
+ * learned W6/INT8 HQ quant (18.7 GB) — the file the card's recommended workflow
+ * loads. Tested 2026-11-20 in i2v (4 clips, same seeds): it keeps the start
+ * picture's framing where beta6 pushed into close-ups, renders ~9% faster, and
+ * NSFW holds; reference mode was rendered 2026-11-22 and 2026-11-24 beside
+ * PRISM. Card: shift 12/3, euler/simple 8. Its single-pass background flicker
+ * (the card's reason for a 2-pass workflow) is what the fix builds address.
+ * 10Eros v1.0 (beta5 + beta7 + Sulphur3) was tested 2026-11-24 and passed
+ * over: best face hold, weakest muscle growth, and a POV man added to a solo
+ * NSFW reference clip. Spec: `2026-11-20-eros-beta7-lokken-2pass.md`.
  *
  * **beta6 replaced beta5 on 2026-10-14**, the owner's pick after a 3-way test
  * (beta5 / beta6 / Hybrid, three NSFW clips × i2v and reference mode, same
@@ -174,12 +185,12 @@ export const H3_REF2VA_CKPT = 'minimax_h3_ref2va_pruned_int8_convrot.safetensors
  * needs.
  */
 export const H3_EROS = {
-  ckpt: '10Eros_Max_h3_8stepTURBO_beta6_int8.safetensors',
+  ckpt: '10Eros_Max_h3_8stepTURBO_beta7_fix1_activation_learned_HQ.safetensors',
   sampler: 'euler',
   scheduler: 'simple',
   steps: 8,
   huntSteps: 6,
-  shift: { video: 10, audio: 3 },
+  shift: { video: 12, audio: 3 },
 } as const
 
 /**
@@ -229,6 +240,27 @@ export const H3_SPARSEREF = {
 } as const
 
 /**
+ * OliviaRossi's PRISM (HF Minimax-h3_Singularity-x-10Eros-Max_PRISM, file PRISM_DMAD_PDMD_int8): a merge of
+ * Singularity ref2va and 10Eros-Max turbo, int8 tensorwise ConvRot. Distilled, so no turbo LoRA; the card's UPD5
+ * settings are 8 steps, euler/beta57 (RES4LYF, which the installer ships), shift 12/3. The helper's 2026-11-02 A/B
+ * against SparseRef15 + turbo: more skin texture, livelier faces — the owner made it the current model.
+ * Scheduler: the owner's pick over the card's beta57 (helper T8, 2026-11-05, simple vs beta57 at 8 steps on 2 seeds:
+ * a little softer, less texture flicker, slightly better face match); the helper's ladder asks for beta57 on try 2.
+ * `compactCkpt` is the card's "same merge but for low-VRAM GPUs" (core w6a8_int8, g32): 12–16 GB cards render it
+ * (owner, 2026-11-27; `params.prismCompact`, set by the form from `prismCompactFor`). Measured on the 5090 the same day:
+ * the same clips as int8 (p99 and ArcFace equal on 4 renders), ~8% faster, 15.1 GB of weights against 19.3 GB.
+ */
+export const H3_PRISM = {
+  ckpt: 'PRISM_DMAD_PDMD_int8.safetensors',
+  compactCkpt: 'PRISM_DMAD_PDMD_w6a8_g32.safetensors',
+  sampler: 'euler',
+  scheduler: 'simple',
+  steps: 8,
+  huntSteps: 6,
+  shift: { video: 12, audio: 3 },
+} as const
+
+/**
  * The profile of a checkpoint that owns its own schedule (no Speed row, no
  * Turbo tier — SparseRef15 names its own LoRA; a sigma shift only where the
  * profile names one, as beta6's card does), or null for the stock checkpoint. The one
@@ -236,11 +268,12 @@ export const H3_SPARSEREF = {
  */
 export const h3Profile = (p?: {
   h3Checkpoint?: VideoGenerationParams['h3Checkpoint']
-}): typeof H3_EROS | typeof H3_HYBRID | typeof H3_SPARSEREF | null =>
+}): typeof H3_EROS | typeof H3_HYBRID | typeof H3_SPARSEREF | typeof H3_PRISM | null =>
   p?.h3Checkpoint === 'eros' ? H3_EROS
     : p?.h3Checkpoint === 'hybrid' ? H3_HYBRID
       : p?.h3Checkpoint === 'sparseref' ? H3_SPARSEREF
-        : null
+        : p?.h3Checkpoint === 'prism' ? H3_PRISM
+          : null
 
 /**
  * Whether reference-conditioned modes (References, Edit) can render on the
@@ -250,12 +283,13 @@ export const h3Profile = (p?: {
  */
 export function h3RefCheckpointReady(
   checkpoint: VideoGenerationParams['h3Checkpoint'],
-  ready: { ref2v: boolean; eros: boolean; hybrid: boolean; sparseref?: boolean },
+  ready: { ref2v: boolean; eros: boolean; hybrid: boolean; sparseref?: boolean; prism?: boolean },
 ): boolean {
   return checkpoint === 'eros' ? ready.eros
     : checkpoint === 'hybrid' ? ready.hybrid
       : checkpoint === 'sparseref' ? ready.sparseref === true
-        : ready.ref2v
+        : checkpoint === 'prism' ? ready.prism === true
+          : ready.ref2v
 }
 
 /**
@@ -911,6 +945,11 @@ export const H3_SHARPEN_STRENGTH = 0.3
  */
 export const H3_SAVE_CRF = 12
 
+/** SaveVideo's encoding for every H3 clip: the render itself and the film API's finish job. */
+export const H3_SAVE_ENCODING = {
+  format: 'mp4', 'format.codec': 'h264', 'format.codec.encoding': 're-encode', 'format.codec.encoding.crf': H3_SAVE_CRF,
+} as const
+
 /**
  * How far the RTX upscale takes the clip. 1.5x, and deliberately not offered as
  * a dial: the node accepts 1-4, but H3 renders at most 768x1344, so 1.5x is
@@ -1281,6 +1320,10 @@ export function appendVideoPost(
         resize_type: 'scale by multiplier',
         'resize_type.scale': H3_UPSCALE_SCALE,
         quality: 'ULTRA',
+        // Required since Nvidia_RTX_Nodes 38d790d (pinned 2026-11-14); the node's
+        // own defaults. Older revisions ignore inputs they do not declare.
+        strength: 1,
+        image_encoding: '8-bit RGB',
       },
     }
     wf[videoId].inputs.images = [up, 0]
@@ -1486,7 +1529,7 @@ export const minimaxH3Workflow: VideoWorkflowDefinition = {
   buildPrompt(params: VideoGenerationParams): ComfyUIPrompt {
     const wf = JSON.parse(JSON.stringify(baseWorkflow)) as Wf
     const { codec: _auto, ...save } = wf[SAVE_ID].inputs
-    wf[SAVE_ID].inputs = { ...save, format: 'mp4', 'format.codec': 'h264', 'format.codec.encoding': 're-encode', 'format.codec.encoding.crf': H3_SAVE_CRF }
+    wf[SAVE_ID].inputs = { ...save, ...H3_SAVE_ENCODING }
     const cond = wf[COND_ID].inputs
     // Above the mode branch: ref2v allocates loader ids before the model chain does.
     const freshId = makeIds()
@@ -1708,9 +1751,9 @@ export const minimaxH3Workflow: VideoWorkflowDefinition = {
     // quietly downgrading someone who chose it.
     const speed = profile ? null : (h3TurboTier(params.turbo) ?? (hunting ? 'draft' : null))
     if (profile) {
-      wf[MODEL_ID].inputs.unet_name = profile.ckpt
+      wf[MODEL_ID].inputs.unet_name = profile === H3_PRISM && params.prismCompact ? H3_PRISM.compactCkpt : profile.ckpt
       wf[SAMPLER_ID].inputs.sampler_name = params.h3Sampler ?? profile.sampler
-      wf[SCHED_ID].inputs.scheduler = profile.scheduler
+      wf[SCHED_ID].inputs.scheduler = params.h3Scheduler ?? profile.scheduler
     }
     // Candidates take the profile's cheaper count: with no Draft tier to fall
     // back on, that step cut is the entire seed-hunt discount.

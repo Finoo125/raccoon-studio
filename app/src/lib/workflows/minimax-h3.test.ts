@@ -45,6 +45,7 @@ import {
   h3EditFrames,
   H3_HYBRID,
   H3_SPARSEREF,
+  H3_PRISM,
   h3Profile,
   h3KeyframeFrames,
   h3Keyframes,
@@ -372,6 +373,10 @@ describe('minimaxH3Workflow.buildPrompt', () => {
     expect(up.inputs.resize_type).toBe('scale by multiplier')
     expect(up.inputs['resize_type.scale']).toBe(H3_UPSCALE_SCALE)
     expect(up.inputs.quality).toBe('ULTRA')
+    // Required since Nvidia_RTX_Nodes 38d790d (pinned 2026-11-14); a graph without
+    // them fails validation. Older revisions ignore unknown inputs.
+    expect(up.inputs.strength).toBe(1)
+    expect(up.inputs.image_encoding).toBe('8-bit RGB')
 
     // Reads the interpolated frames: upscaling first would make RIFE
     // interpolate four times the pixels for nothing.
@@ -468,7 +473,7 @@ describe('MiniMax H3 Eros checkpoint', () => {
 
   it('swaps the checkpoint and the whole sampling recipe together', () => {
     // The card's recipe for beta4 was "use euler/simple 6-8 steps on all
-    // modes", and euler/simple 8 stays for beta5 and beta6 (see `H3_EROS`). Swapping only
+    // modes", and euler/simple 8 stays for beta5, beta6 and beta7 (see `H3_EROS`). Swapping only
     // `unet_name` would leave it sampling on
     // res_multistep at 20 steps, which is the schedule its merged Turbo was
     // distilled AWAY from.
@@ -486,11 +491,11 @@ describe('MiniMax H3 Eros checkpoint', () => {
     // session that had Fast selected reopens with it still set. Stacking a LoRA
     // distilled for one schedule onto weights already merged onto another is
     // exactly the artefact the author's beta3 notes complain about. The one
-    // shift is beta6's card value (10/3), never Fast's.
+    // shift is beta7's card value (12/3), never Fast's.
     const wf = eros({ turbo: 'fast' })
     expect(modelChain(wf)).toEqual(['UNETLoader', 'MiniMaxH3SigmaShift'])
-    expect(nodeOf(wf, 'MiniMaxH3SigmaShift')!.inputs).toMatchObject({ shift_video: 10, shift_audio: 3 })
-    expect(H3_EROS.shift).toEqual({ video: 10, audio: 3 })
+    expect(nodeOf(wf, 'MiniMaxH3SigmaShift')!.inputs).toMatchObject({ shift_video: 12, shift_audio: 3 })
+    expect(H3_EROS.shift).toEqual({ video: 12, audio: 3 })
     expect(nodeOf(wf, 'BasicScheduler')!.inputs.steps).toBe(H3_EROS.steps)
   })
 
@@ -536,7 +541,7 @@ describe('MiniMax H3 Eros checkpoint', () => {
   it('takes the low end of the step range for seed-hunt candidates', () => {
     // With no Draft tier to drop to, the step cut IS the whole hunt discount —
     // without it the form would promise cheap candidates that each cost a full
-    // render. beta6's card starts at 8, so the 6-step candidate sits below it (see `H3_EROS`).
+    // render. beta7's card starts at 8, so the 6-step candidate sits below it (see `H3_EROS`).
     expect(nodeOf(eros({ seedHunt: true }), 'BasicScheduler')!.inputs.steps).toBe(H3_EROS.huntSteps)
     expect(H3_EROS.huntSteps).toBeLessThan(H3_EROS.steps)
   })
@@ -549,9 +554,11 @@ describe('MiniMax H3 Eros checkpoint', () => {
     expect(asset.folder).toBe('diffusion_models')
     expect(asset.optional).toBe(true)
     // int8, never the fp8_scaled sibling — that is the format DynamicVRAM
-    // renders as tiled garbage, and it is on by default here. beta6's filename
-    // says only `_int8`; its layers carry per-layer int8 `comfy_quant` blobs.
-    expect(asset.name).toContain('_int8')
+    // renders as tiled garbage, and it is on by default here. beta7 fix1's
+    // filename names no format at all (Lokken's learned W6/INT8 "HQ"), so pin
+    // the file and its source instead.
+    expect(asset.name).toMatch(/beta7_fix1_activation_learned_HQ/)
+    expect(asset.url).toContain('LokkenJP/')
     expect(asset.name).not.toContain('fp8')
   })
 })
@@ -2207,6 +2214,41 @@ describe('SparseRef15 checkpoint (fl2va hybrid with a sparse ref2va effect)', ()
     expect(ckpt!.url).toBeUndefined()
     expect(lora).toMatchObject({ folder: 'loras', optional: true })
     expect(lora!.url).toMatch(/^https:\/\/huggingface\.co\/lightx2v\//)
+  })
+})
+
+describe('PRISM checkpoint (Singularity ref2va x 10Eros-Max merge, distilled)', () => {
+  const pr = (over: Partial<VideoGenerationParams> = {}) => build({ h3Checkpoint: 'prism', ...over })
+
+  it('takes a scheduler in place of its own', () => {
+    expect(nodeOf(pr({ h3Scheduler: 'beta57' }), 'BasicScheduler')!.inputs.scheduler).toBe('beta57')
+  })
+
+  it('loads its file with no turbo LoRA (even with Fast picked), euler/simple 8 steps, shift 12/3', () => {
+    const wf = pr({ turbo: 'fast' })
+    expect(nodeOf(wf, 'UNETLoader')!.inputs.unet_name).toBe(H3_PRISM.ckpt)
+    expect(nodeOf(wf, 'KSamplerSelect')!.inputs.sampler_name).toBe('euler')
+    expect(nodeOf(wf, 'BasicScheduler')!.inputs.scheduler).toBe('simple')
+    expect(nodeOf(wf, 'BasicScheduler')!.inputs.steps).toBe(8)
+    expect(modelChain(wf)).toEqual(['UNETLoader', 'MiniMaxH3SigmaShift'])
+    expect(nodeOf(wf, 'MiniMaxH3SigmaShift')!.inputs).toMatchObject({ shift_video: 12, shift_audio: 3 })
+  })
+
+  it('stacks a user LoRA before the shift, renders reference mode on its own file, hunts at 6 steps', () => {
+    expect(modelChain(pr({ lora1: 'MysticXXX_MMH3-V4.safetensors', lora1Strength: 0.3 })))
+      .toEqual(['UNETLoader', 'lora:MysticXXX_MMH3-V4.safetensors@0.3', 'MiniMaxH3SigmaShift'])
+    expect(nodeOf(pr({ mode: 'ref2v', refImages: ['a.png'] }), 'UNETLoader')!.inputs.unet_name).toBe(H3_PRISM.ckpt)
+    expect(nodeOf(pr({ seedHunt: true }), 'BasicScheduler')!.inputs.steps).toBe(H3_PRISM.huntSteps)
+    expect(h3Profile({ h3Checkpoint: 'prism' })).toBe(H3_PRISM)
+    expect(h3RefCheckpointReady('prism', { ref2v: true, eros: true, hybrid: true, sparseref: true })).toBe(false)
+    expect(MINIMAX_H3_ASSETS.find((a) => a.name === H3_PRISM.ckpt)).toMatchObject({ folder: 'diffusion_models', optional: true })
+  })
+
+  it('loads the W6A8 file when the form says this card renders it (12–16 GB), on PRISM only', () => {
+    expect(nodeOf(pr({ prismCompact: true }), 'UNETLoader')!.inputs.unet_name).toBe(H3_PRISM.compactCkpt)
+    expect(nodeOf(pr({ prismCompact: true, mode: 'ref2v', refImages: ['a.png'] }), 'UNETLoader')!.inputs.unet_name).toBe(H3_PRISM.compactCkpt)
+    expect(nodeOf(build({ h3Checkpoint: 'eros', prismCompact: true }), 'UNETLoader')!.inputs.unet_name).toBe(H3_EROS.ckpt)
+    expect(MINIMAX_H3_ASSETS.find((a) => a.name === H3_PRISM.compactCkpt)).toMatchObject({ folder: 'diffusion_models', optional: true })
   })
 })
 

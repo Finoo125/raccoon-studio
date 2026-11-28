@@ -9,7 +9,7 @@ import { toast } from 'sonner'
 export type UiMode = 'simple' | 'advanced'
 export const UI_MODE_KEY = 'raccoon-studio:ui-mode'
 /** A returning user has one of these; a new install has neither. */
-const SAVED_FORM_KEYS = ['raccoon-studio:generate-form', 'raccoon-studio:generate-videos-form:v2']
+const SAVED_FORM_KEYS = ['raccoon-studio:generate-form', 'raccoon-studio:edit-image-form', 'raccoon-studio:generate-videos-form:v2']
 
 const valid = (v: unknown): v is UiMode => v === 'simple' || v === 'advanced'
 

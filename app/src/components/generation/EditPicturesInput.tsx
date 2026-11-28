@@ -1,9 +1,9 @@
 'use client'
 
 import { useRef } from 'react'
-import { Plus, X, Loader2, History, Images, ScanFace, LayoutGrid } from 'lucide-react'
+import { Plus, X, Loader2, History, Images } from 'lucide-react'
 import { useImagePicker } from './PickImageDialog'
-import { headSwapChipDisabled, editPictureLimit, type EditChip, type BfsVariant } from '@/lib/workflows/qwen21'
+import { editPictureLimit, type EditChip } from '@/lib/workflows/qwen21'
 import { inputViewUrl } from '@/lib/generation/upload'
 
 interface Props {
@@ -11,9 +11,6 @@ interface Props {
   pictures: string[]
   slots: number
   chip?: EditChip
-  bfsVariant: BfsVariant
-  /** Which BFS files ComfyUI lists. */
-  bfsInstalled: Record<BfsVariant, boolean>
   /** An upload is in flight. */
   busy: boolean
   /** Newest finished result, offered as "add the last result"; null when none. */
@@ -21,9 +18,7 @@ interface Props {
   onAddFile: (file: File) => void
   onAddUrl: (url: string) => void
   onRemove: (index: number) => void
-  onChip: (chip: EditChip) => void
-  onBfsVariant: (variant: BfsVariant) => void
-  /** Simple: the step names the slots and its own "What to do" step holds the chips. */
+  /** Simple: the step names the slots. */
   simple?: boolean
 }
 
@@ -31,26 +26,19 @@ interface Props {
  * The Qwen-Image 2.1 Edit preset's pictures: slot 1 is the picture being
  * edited, 2-4 are references. Slots fill in order — only the next empty one
  * takes a picture, and removing one shifts the rest left — so a slot's number
- * is always the picture number an instruction names. The chips fill the
- * instruction (the form owns the params); this component only drives the UI.
+ * is always the picture number an instruction names. The tasks live in
+ * EditTaskGrid (the form owns the params); this component only drives the UI.
  */
 export default function EditPicturesInput({
-  pictures, slots, chip, bfsVariant, bfsInstalled, busy, lastResultUrl,
-  onAddFile, onAddUrl, onRemove, onChip, onBfsVariant, simple = false,
+  pictures, slots, chip, busy, lastResultUrl, onAddFile, onAddUrl, onRemove, simple = false,
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null)
   const { openPicker, pickerDialog } = useImagePicker(fileRef, onAddFile)
   const label = (i: number) =>
     i === 0 ? 'Picture to edit' : chip === 'bfs' && i === 1 ? 'Head to bring in' : `Picture ${i + 1}`
-  const anyBfs = bfsInstalled.alternative || bfsInstalled['v1.1']
   // Slots past what the chip's instruction names never reach the graph.
   const limit = editPictureLimit(chip)
   const chipName = chip === 'bfs' ? 'Head swap' : 'Character sheet'
-  const chipClass = (on: boolean) =>
-    `inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm font-medium transition-colors disabled:opacity-45 ${
-      on ? 'border-primary/40 bg-primary/10 text-foreground' : 'border-border bg-background hover:bg-muted/50'
-    }`
-
   return (
     <div className="space-y-3 rounded-xl border border-primary/30 bg-primary/[0.04] p-3">
       <input
@@ -123,56 +111,6 @@ export default function EditPicturesInput({
         </button>
       )}
 
-      {!simple && (
-        <>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              aria-pressed={chip === 'bfs'}
-              disabled={headSwapChipDisabled(bfsInstalled, chip)}
-              title={anyBfs ? 'Swap the whole head, hair included, from picture 2 into picture 1' : 'Get the BFS head-swap LoRA on the Models page'}
-              onClick={() => onChip('bfs')}
-              className={chipClass(chip === 'bfs')}
-            >
-              <ScanFace className="h-4 w-4" /> Head swap (BFS)
-            </button>
-            <button
-              type="button"
-              aria-pressed={chip === 'sheet'}
-              title="Turn the person in picture 1 into a three-view character sheet for MiniMax H3"
-              onClick={() => onChip('sheet')}
-              className={chipClass(chip === 'sheet')}
-            >
-              <LayoutGrid className="h-4 w-4" /> Character sheet
-            </button>
-          </div>
-          {!anyBfs && (
-            <p className="text-xs text-muted-foreground">Head swap needs the BFS LoRA — get it on the Models page.</p>
-          )}
-
-          {chip === 'bfs' && (
-            <div className="space-y-1.5">
-              <div className="grid grid-cols-2 gap-1.5">
-                {(['alternative', 'v1.1'] as const).map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    aria-pressed={bfsVariant === v}
-                    onClick={() => onBfsVariant(v)}
-                    className={chipClass(bfsVariant === v)}
-                  >
-                    {v === 'alternative' ? 'Alternative' : 'v1.1'}
-                    {!bfsInstalled[v] && <span className="text-xs text-muted-foreground"> — not installed</span>}
-                  </button>
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Alternative held likeness and body better in our test; v1.1 is the author&apos;s pick. Only swap in a person who has agreed to it.
-              </p>
-            </div>
-          )}
-        </>
-      )}
     </div>
   )
 }

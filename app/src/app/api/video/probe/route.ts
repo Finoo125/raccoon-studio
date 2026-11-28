@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { probeMedia } from '@/lib/movies/ffprobe'
 import { getSettings } from '@/lib/settings/settings'
-import { framesFromDuration } from '@/lib/video/edit-source'
+import { probeEditSource } from '@/lib/video/probe-source'
 
 /**
  * Probe a clip ComfyUI can serve — size, length, and whether it has sound —
@@ -22,20 +21,9 @@ export async function POST(req: NextRequest) {
   }
   const url = `${getSettings().comfyuiBaseUrl.replace(/\/$/, '')}/view?${new URLSearchParams({ filename, subfolder, type })}`
   try {
-    const p = await probeMedia(url)
-    if (!p.hasVideo || !p.width || !p.height) {
-      return NextResponse.json({ error: 'That file has no video stream' }, { status: 400 })
-    }
-    // Display orientation, not coded: a portrait phone clip is stored 1920×1080
-    // with a ±90° matrix, VHS hands over upright frames, and sizing the render
-    // off the coded shape centre-crops them into a landscape band.
-    const turned = Math.abs(p.rotation) % 180 === 90
-    return NextResponse.json({
-      width: turned ? p.height : p.width, height: turned ? p.width : p.height, durationSec: p.durationSec,
-      // Off the video stream: the container's duration includes audio overhang,
-      // and a frame count VHS cannot deliver makes AddGuide drop a whole 17.
-      frames: framesFromDuration(p.videoDurationSec), hasAudio: p.hasAudio,
-    })
+    const p = await probeEditSource(url)
+    if ('error' in p) return NextResponse.json(p, { status: 400 })
+    return NextResponse.json(p)
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 })
   }

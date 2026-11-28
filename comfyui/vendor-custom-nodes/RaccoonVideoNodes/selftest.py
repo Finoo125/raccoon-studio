@@ -214,11 +214,30 @@ for _doc in (brain, h3_brain):
         try:
             inspect.signature(getattr(_doc, _fn)).bind(
                 **(_DOCTRINE_CALL if _fn == "build_system" else {}),
-                **({"text": "x", "mode": "t2v", "intent": "x", "ref_counts": None}
+                **({"text": "x", "mode": "t2v", "intent": "x", "ref_counts": None, "duration_s": 8.0, "single_shot": False}
                    if _fn == "finalize" else {}),
             )
         except TypeError as e:
             fails.append(f"{_doc.__name__}.{_fn} rejects generation_core's call: {e}")
+
+# A start picture alone may cut after it (the video helper's planned cut to her face, 2026-11-09); a middle or end
+# keyframe, or the form asking for one shot, folds the cut away.
+_CUT = ("integrated_multimodal_description: [Shot 1] She looks down at her stomach. [Shot 2] At 00:05.000 Her face and "
+        "shoulders, close. She frowns.\noverall_soundscape: Room tone.\nnon_diegetic_music: N/A")
+_START = {"images": 1, "keyframes": [{"slot": "start", "at_s": 0}]}
+_END = {"images": 1, "keyframes": [{"slot": "start", "at_s": 0}, {"slot": "end", "at_s": 10.04}]}
+check("[Shot 2]" in h3_brain.finalize(_CUT, mode="ref2v", ref_counts=_START, duration_s=10),
+      "a start picture alone folded the planned cut")
+check("[Shot 2]" not in h3_brain.finalize(_CUT, mode="ref2v", ref_counts=_END, duration_s=10),
+      "an end keyframe kept a cut")
+check("[Shot 2]" not in h3_brain.finalize(_CUT, mode="ref2v", ref_counts=_START, duration_s=10, single_shot=True),
+      "the form's one-shot request kept a cut")
+check(h3_brain._keyframes_fix_one_shot(_END) and not h3_brain._keyframes_fix_one_shot(_START),
+      "keyframes: only a later one forces one shot")
+# Gemma wrote "At 04.000," for a cut planned at 4 s (2026-11-10): seconds with a decimal point, no minutes.
+check("[Shot 2] At 00:04.000," in h3_brain.finalize(_CUT.replace("At 00:05.000", "At 04.000,"), mode="ref2v",
+                                                    ref_counts=_START, duration_s=10),
+      "'At 04.000,' read as four minutes, not four seconds")
 
 if fails:
     print(f"FAIL — {len(fails)} problem(s):")

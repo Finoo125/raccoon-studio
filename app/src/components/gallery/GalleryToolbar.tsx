@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useGalleryStore } from '@/lib/gallery/store'
+import { presetChoices } from '@/lib/gallery/folders'
 import { useKiosk } from '@/app/providers'
 
 interface Props {
@@ -24,6 +25,10 @@ export default function GalleryToolbar({ onRefresh, loading }: Props) {
   const allModels = distinct(images.map((i) => i.metadata.model))
   const allSamplers = distinct(images.map((i) => i.metadata.sampler))
   const allDims = distinct(images.map((i) => (i.metadata.width && i.metadata.height ? `${i.metadata.width}x${i.metadata.height}` : undefined)))
+
+  // The model filter's choices, with labels: `items` makes the closed Select show "FLUX 3 Klein", not "KLEIN".
+  const allPresetsLabel = mediaMode === 'video' ? 'All models' : 'All presets'
+  const presets = presetChoices(mediaMode, images.map((i) => i.metadata.workflow))
 
   const kiosk = useKiosk()
 
@@ -103,30 +108,23 @@ export default function GalleryToolbar({ onRefresh, loading }: Props) {
         />
       </div>
 
-      {/* Workflow filter. It used to be images-only, justified by "videos are
-          all LTX23 for now" — which stopped being true when MiniMax H3 landed
-          and left a mixed video library with no way to tell the two apart.
-          The scanner matches `metadata.workflow` by exact equality, so these
-          values are the literal strings it records, not display names. */}
-      <Select value={filters.workflow || 'all'} onValueChange={(v) => setFilter('workflow', (v ?? '') === 'all' ? '' : (v ?? ''))}>
-        <SelectTrigger className="h-8 w-36 text-sm">
-          <SelectValue placeholder={mediaMode === 'video' ? 'All models' : 'All presets'} />
+      {/* Model filter: the save folder each item comes from, which the scanner
+          records as `metadata.workflow` and matches exactly. The choices come
+          from PRESET_FOLDERS (every folder the app saves into, test-checked)
+          plus any other folder the gallery holds. */}
+      <Select
+        value={filters.workflow || 'all'}
+        items={Object.fromEntries([['all', allPresetsLabel], ...presets])}
+        onValueChange={(v) => setFilter('workflow', (v ?? '') === 'all' ? '' : (v ?? ''))}
+      >
+        <SelectTrigger className="h-8 w-40 text-sm">
+          <SelectValue placeholder={allPresetsLabel} />
         </SelectTrigger>
         <SelectContent>
-          {mediaMode === 'video' ? (
-            <>
-              <SelectItem value="all">All models</SelectItem>
-              <SelectItem value="MinimaxH3">MiniMax H3</SelectItem>
-              <SelectItem value="LTX23">LTX 2.3</SelectItem>
-            </>
-          ) : (
-            <>
-              <SelectItem value="all">All presets</SelectItem>
-              <SelectItem value="Anima">Anima</SelectItem>
-              <SelectItem value="ERNIE">Ernie Turbo</SelectItem>
-              <SelectItem value="ZIT">Z Image Turbo</SelectItem>
-            </>
-          )}
+          <SelectItem value="all">{allPresetsLabel}</SelectItem>
+          {presets.map(([folder, label]) => (
+            <SelectItem key={folder} value={folder}>{label}</SelectItem>
+          ))}
         </SelectContent>
       </Select>
 
@@ -239,7 +237,7 @@ function FilterSelect({ value, onChange, placeholder, options }: {
   value: string; onChange: (v: string) => void; placeholder: string; options: string[]
 }) {
   return (
-    <Select value={value || 'all'} onValueChange={(v) => onChange((v ?? '') === 'all' ? '' : (v ?? ''))}>
+    <Select value={value || 'all'} items={{ all: placeholder, ...Object.fromEntries(options.map((o) => [o, o])) }} onValueChange={(v) => onChange((v ?? '') === 'all' ? '' : (v ?? ''))}>
       <SelectTrigger className="h-8 w-32 text-sm"><SelectValue placeholder={placeholder} /></SelectTrigger>
       <SelectContent>
         <SelectItem value="all">{placeholder}</SelectItem>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { loraIsMissing } from './lora-family'
+import { loraIsMissing, modelsForFamily } from './lora-family'
 
 describe('loraIsMissing', () => {
   it('flags a selection ComfyUI no longer lists', () => {
@@ -22,5 +22,18 @@ describe('loraIsMissing', () => {
     // An install with zero LoRAs reports []. Inferring "not loaded" from that
     // stranded a name remembered from a previous install, and it broke every job.
     expect(loraIsMissing('gone.safetensors', [], true)).toBe(true)
+  })
+})
+
+// Final review, part 4: a preset with no family (then MiniMax H3 Image) listed every
+// installed diffusion model, so a model picked under another family followed the user in.
+describe('modelsForFamily', () => {
+  const names = ['z_image_turbo.safetensors', '10Eros_Max.safetensors', 'mystery.safetensors']
+  const families = { 'z_image_turbo.safetensors': 'zimage', '10Eros_Max.safetensors': 'h3', 'mystery.safetensors': null } as const
+  it('offers nothing to a preset with no family', () => {
+    expect(modelsForFamily(names, families, undefined)).toEqual([])
+  })
+  it('filters by family otherwise, unrecognised files included', () => {
+    expect(modelsForFamily(names, families, 'zimage')).toEqual(['z_image_turbo.safetensors', 'mystery.safetensors'])
   })
 })

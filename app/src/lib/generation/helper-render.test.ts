@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { helperGraph, renderStatus, HELPER_FORM } from './helper-render'
+import { saveInto, helperGraph, renderStatus, HELPER_FORM } from './helper-render'
 import { H3_SPARSEREF, H3_EROS } from '@/lib/workflows/minimax-h3'
 
 const payload = (params: Record<string, unknown> = {}) => ({
@@ -27,6 +27,25 @@ describe('helperGraph', () => {
     expect(r.files).toEqual({ unet: H3_SPARSEREF.ckpt, loras: [H3_SPARSEREF.lora.name] })
   })
 
+  it("saves into the film's gallery folder when the helper names one, and as before when not", () => {
+    const save = (r: ReturnType<typeof helperGraph>) => {
+      if ('error' in r) throw new Error(r.error)
+      return nodes(r.graph).find((n) => n.class_type === 'SaveVideo')!.inputs.filename_prefix
+    }
+    expect(save(helperGraph(payload({ seed: 1, saveFolder: 'Film-x' })))).toBe('video/Film-x/%year%-%month%-%day%/%hour%%minute%%second%-MinimaxH3_')
+    expect(save(helperGraph(payload({ seed: 1 })))).toBe('video/MinimaxH3/%year%-%month%-%day%/%hour%%minute%%second%-MinimaxH3_')
+    expect(helperGraph(payload({ seed: 1, saveFolder: '../x' }))).toEqual({ error: 'Invalid saveFolder' })
+  })
+
+  it('names the file after the shot when a save name comes with the folder', () => {
+    const graph = { 9: { class_type: 'SaveVideo', inputs: { filename_prefix: 'video/MinimaxH3/%year%-%month%-%day%/%hour%%minute%%second%-MinimaxH3_' } } }
+    saveInto(graph as never, 'Film-x', 'shot3-1')
+    expect(graph[9].inputs.filename_prefix).toBe('video/Film-x/%year%-%month%-%day%/%hour%%minute%%second%-shot3-1_')
+  })
+  it('draws a seed for -1 (a new seed on every press), and reports it', () => {
+    const out = helperGraph(payload({ seed: -1 }), () => 77)
+    expect(out).toMatchObject({ seed: 77 })
+  })
   it('draws a seed when the payload has none, and reports it', () => {
     const r = helperGraph(payload(), () => 777)
     if ('error' in r) throw new Error(r.error)
@@ -50,8 +69,29 @@ describe('helperGraph', () => {
     expect(helperGraph(payload({ sampler: 'dpmpp_2m; rm -rf' }))).toEqual({ error: 'Invalid helper payload' })
   })
 
+  it('renders with the scheduler the helper asks for, else the checkpoint\'s own (owner 2026-11-05: PRISM simple, try 2 beta57)', () => {
+    const scheduler = (p: Record<string, unknown>) => {
+      const r = helperGraph(payload(p))
+      if ('error' in r) throw new Error(r.error)
+      return nodes(r.graph).find((n) => n.class_type === 'BasicScheduler')!.inputs.scheduler
+    }
+    expect(scheduler({ h3Checkpoint: 'prism', scheduler: 'beta57' })).toBe('beta57')
+    expect(scheduler({ h3Checkpoint: 'prism' })).toBe('simple')
+    expect(helperGraph(payload({ scheduler: 'karras; rm -rf' }))).toEqual({ error: 'Invalid helper payload' })
+  })
+
   it('uses the harness form values (no realism LoRA, single shot)', () => {
-    expect(HELPER_FORM).toMatchObject({ realismLora: false, singleShot: true, turbo: false, rife: false })
+    expect(HELPER_FORM).toMatchObject({ realismLora: false, singleShot: true, turbo: false, rife: false, upscale: false })
+  })
+
+  it('adds the 1.5x RTX finish when the helper asks, and leaves it off by default', () => {
+    const types = (p: Record<string, unknown>) => {
+      const r = helperGraph(payload(p))
+      if ('error' in r) throw new Error(r.error)
+      return nodes(r.graph).map((n) => n.class_type)
+    }
+    expect(types({ seed: 1 })).not.toContain('RTXVideoSuperResolution')
+    expect(types({ seed: 1, upscale: true })).toContain('RTXVideoSuperResolution')
   })
 
   it('refuses a payload the handoff would refuse', () => {

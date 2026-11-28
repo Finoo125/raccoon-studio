@@ -44,6 +44,7 @@ import { emptyTimeline } from './director-timeline'
 import type { GenerationParams } from '@/types/workflow'
 import type { ComfyUIPrompt } from '@/types/comfyui'
 import type { VideoGenerationParams } from '@/types/video-workflow'
+import { structure } from './live-render'
 
 const LIVE = process.env.LIVE_RENDER === '1'
 const COMFY = process.env.COMFYUI_URL ?? 'http://localhost:8188'
@@ -57,6 +58,16 @@ const END = path.join(OUT, 'source-end.png')
 /** Only 10Eros Max is on the dev box; `base` for an install with the stock DiT. */
 const H3_CHECKPOINT = (process.env.COMPAT_H3_CHECKPOINT ?? 'eros') as 'base' | 'eros'
 const SENTINEL = '__raccoon_compat__'
+/**
+ * `Class.input` pairs that became required upstream and that the builders now send,
+ * so the schema diff reports them as notes rather than breaking. Add a pair only
+ * together with the builder change and its unit test.
+ */
+const HANDLED_REQUIRED = new Set([
+  // Nvidia_RTX_Nodes 38d790d (pinned 2026-11-14): minimax-h3.ts sends both.
+  'RTXVideoSuperResolution.strength',
+  'RTXVideoSuperResolution.image_encoding',
+])
 
 type Graph = ComfyUIPrompt
 type Metrics = Record<string, number | string | boolean | null>
@@ -189,7 +200,8 @@ const videoTimes = (duration: number) => [0.5, duration / 2, Math.max(0, duratio
 
 function measure(file: string): Metrics {
   if (file.endsWith('.png')) {
-    return { bytes: fs.statSync(file).size, ...pixelStats(rgbFrame(file, 256)) }
+    // structure: Qwen 2.1's grey texture passes luma and spread; this is the metric that catches it.
+    return { bytes: fs.statSync(file).size, ...pixelStats(rgbFrame(file, 256)), structure: +structure(file).toFixed(1) }
   }
   const p = probe(file)
   const v = p.streams.find((s) => s.codec_type === 'video')
@@ -247,7 +259,8 @@ function usedClasses(): string[] {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, e.name)
       if (e.isDirectory()) walk(p)
-      else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) files.push(p)
+      // live-render.ts is live-test tooling (its SeedVR2 nodes are not in the shipped pack set), not app code.
+      else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) && e.name !== 'live-render.ts') files.push(p)
     }
   }
   walk(path.join(root, 'lib'))
@@ -296,6 +309,16 @@ function allGraphs(): [string, Graph][] {
     ['controlnet', { controlNet: { mode: 'depth', image: X(), strength: 0.8 } }],
     ['ipadapter', { ipAdapter: { image: X(), weight: 0.7 } }],
     ['enhancer', { promptEnhancer: true }],
+    // A preset whose enhancer is its own file (Qwen 2.1, FLUX 3 Klein) builds it only when the form names the file.
+    ['enhancer-file', { promptEnhancer: true, enhancerFile: X('safetensors') }],
+    // Edit presets (referenceSlots) read pictures; the others ignore them, so this is free for them.
+    ['edit-pictures', { qwenReferences: [X(), X()] }],
+    ['edit-pictures-enhanced', { qwenReferences: [X(), X()], promptEnhancer: true, enhancerFile: X('safetensors') }],
+    // Edit Image's own passes: a marked area (crop + paste-back), Expand's border, and the two tool graphs.
+    ['edit-area', { qwenReferences: [X(), X()], editWhere: 'area', editMask: X(), editBox: { x: 0, y: 0, w: 512, h: 512 } }],
+    ['edit-expand', { qwenReferences: [X()], editTask: 'expand', editPad: { left: 64, top: 64, right: 64, bottom: 64 } }],
+    ['edit-cut-out', { qwenReferences: [X()], editTask: 'cut-out' }],
+    ['edit-upscale', { qwenReferences: [X()], editTask: 'upscale' }],
     ['expert', { expertMode: true }],
   ]
   for (const wf of workflows) {
@@ -337,6 +360,15 @@ function allGraphs(): [string, Graph][] {
 // ── the render matrix ────────────────────────────────────────────────────────
 
 const PORTRAIT = 'close-up portrait photograph of a woman with freckles and auburn hair, natural skin texture, 50mm lens, soft window light'
+/** Hand-written, never sliced or repeated: a sliced filler silently stopped growing once (claude-context). */
+const LONG_PROMPT =
+  'a wide photograph of an old harbour town at golden hour, seen from a stone pier. Fishing boats painted red, ' +
+  'teal and white rock gently at their moorings, their ropes coiled on the wet planks. Behind them, narrow ' +
+  'houses with crooked shutters climb a steep hill, laundry hanging between the windows. A woman in a yellow ' +
+  'raincoat carries a basket of bread along the quay while gulls circle above the masts. On the left, a ' +
+  'lighthouse with peeling paint catches the last sun; on the right, a café has set out mismatched chairs and ' +
+  'small tables with candles in glass jars. The sea is calm and reflects the orange sky, with long shadows ' +
+  'across the cobblestones, natural colours, fine detail, 35mm lens'
 const MUSIC = 'a street musician plays an acoustic guitar and sings softly under a streetlight on a rainy night, cars pass, rain patters on an umbrella'
 
 interface Ctx { source: string; end: string; sourceW: number; sourceH: number; outputOf: (leg: string) => string }
@@ -388,6 +420,27 @@ const LEGS: Leg[] = [
     seed: SEED + 1,
     faceSwap: true,
   }, true),
+  image('qwen21-turbo', 'qwen21-turbo'),
+  {
+    id: 'qwen21-edit',
+    kind: 'image',
+    needsSource: true,
+    build: (c) => getWorkflow('qwen21-edit')!.buildPrompt({
+      prompt: 'give her short platinum blonde hair, keep everything else the same', negativePrompt: '',
+      width: 832, height: 1216, seed: SEED, qwenReferences: [c.source],
+    }),
+  },
+  // Z-Image used to render pure black past ~430 characters (ZIMAGE_PROMPT_LIMIT).
+  {
+    id: 'z-image-long',
+    kind: 'image',
+    build: () => {
+      if (LONG_PROMPT.length <= 600) throw new Error(`LONG_PROMPT is ${LONG_PROMPT.length} chars; the leg needs > 600`)
+      return getWorkflow('z-image-turbo')!.buildPrompt({
+        prompt: LONG_PROMPT, negativePrompt: 'blurry, watermark, deformed', width: 832, height: 1216, seed: SEED,
+      })
+    },
+  },
   h3('h3-t2v', () => ({})),
   // The whole finishing chain rides on one leg: RIFE, grain, RCAS sharpen, RTX VSR.
   h3('h3-i2v-finishing', (c) => ({ ...i2vFrom(c), prompt: 'she turns to the window and smiles, soft rain outside', rife: true, filmGrain: true, sharpen: true, upscale: true }), true),
@@ -439,7 +492,7 @@ describe.skipIf(!LIVE)('ComfyUI compatibility', () => {
       const ins = (s: NodeSchema) => ({ ...(s.input?.required ?? {}), ...(s.input?.optional ?? {}) })
       const [ia, ib] = [ins(a), ins(b)]
       for (const k of Object.keys(b.input?.required ?? {})) {
-        if (!(k in ia)) breaking.push(`${c}: new required input '${k}'`)
+        if (!(k in ia)) (HANDLED_REQUIRED.has(`${c}.${k}`) ? notes : breaking).push(`${c}: new required input '${k}'`)
       }
       for (const k of Object.keys(ia)) {
         if (!Array.isArray(ia[k]) || !Array.isArray(ib[k])) { if (!(k in ib)) notes.push(`${c}: input '${k}' removed`); continue }
@@ -542,6 +595,9 @@ describe.skipIf(!LIVE)('ComfyUI compatibility', () => {
         console.log(`[compat] ${leg.id}: ${seconds}s ${JSON.stringify(metrics)}`)
         // A pure black frame is ~2.5; the fp8 corruption pushes spread past ~90.
         expect(metrics.luma as number, `${leg.id} rendered black`).toBeGreaterThan(15)
+        if (leg.id.startsWith('qwen21')) {
+          expect(metrics.structure as number, `${leg.id} came back as grey texture`).toBeGreaterThan(20)
+        }
       } catch (err) {
         saveLeg(leg.id, { ok: false, seconds: +((Date.now() - started) / 1000).toFixed(1), error: String(err).slice(0, 1500) })
         throw err

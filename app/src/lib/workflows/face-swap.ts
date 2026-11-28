@@ -22,6 +22,9 @@ export interface FaceSwapRefs {
   identity?: number
 }
 
+/** What a swap runs on when no model is picked: the 128px inswapper, boosted by GPEN. */
+export const DEFAULT_SWAP_MODEL = 'inswapper_128.onnx'
+
 /**
  * Swap models ReActor cannot load, so choosing one forces the vendored
  * pixel-boost node.
@@ -76,7 +79,7 @@ export const PIXEL_BOOST_NODE = 'RaccoonPixelBoostSwap'
  */
 export function appendFaceSwap(wf: ComfyUIPrompt, refs: FaceSwapRefs): void {
   const { saveNodeId, faceFilename, faceModelName, swapModel } = refs
-  const model = swapModel ?? 'inswapper_128.onnx'
+  const model = swapModel ?? DEFAULT_SWAP_MODEL
   // ReActor only boosts inswapper/reswapper; hyperswap ignores the booster, so
   // skip the node and leave face_boost unset for it.
   const usesBoost = !model.includes('hyperswap')

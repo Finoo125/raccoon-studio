@@ -10,6 +10,7 @@ export const PORTAL_URL = 'https://raccoon-portal.finoo125.workers.dev'
 export const GUIDES: Record<string, string> = {
   '/setup': 'first-start',
   '/generate': 'generate-image',
+  '/edit-image': 'edit-image',
   '/generate-videos': 'generate-video',
   '/gallery': 'gallery',
   '/photo-editing': 'photo-editing',
@@ -25,6 +26,7 @@ export const GUIDES: Record<string, string> = {
 export const GUIDE_TITLES: Record<string, string> = {
   'generate-image': 'Your first picture',
   'better-pictures': 'Better pictures',
+  'edit-image': 'Edit pictures',
   'generate-video': 'Your first video',
   director: 'Director timeline',
   models: 'Your first model',

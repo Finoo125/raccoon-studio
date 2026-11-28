@@ -18,7 +18,7 @@ describe('ControlNet/IP-Adapter wiring per family', () => {
     // Krea2 sits here because no Krea2 ControlNet model has been published.
     expect(qwen21.map((w) => w.id).sort()).toEqual(['qwen21', 'qwen21-turbo'])
     expect(others.map((w) => w.id).sort()).toEqual([
-      'anima', 'anima-turbo', 'ernie-turbo', 'krea2-raw', 'krea2-turbo',
+      'anima', 'anima-turbo', 'h3-image', 'h3-image-edit', 'klein', 'klein-edit', 'krea2-raw', 'krea2-turbo', 'moss', 'moss-edit', 'moss-turbo',
       // The Qwen Edit preset: its canvas is picture 1, ControlNet does not apply.
       'qwen21-edit',
     ])

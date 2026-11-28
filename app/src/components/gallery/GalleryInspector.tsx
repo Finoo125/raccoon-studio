@@ -19,7 +19,8 @@ import { useRouter } from 'next/navigation'
 import { useStudioStore } from '@/lib/generation/studio-store'
 import { serializeGalleryLoras } from '@/lib/gallery/lora-transfer'
 import { galleryMetadataToGenerationParams, resolveWorkflowFromMetadata } from '@/lib/gallery/reuse-settings'
-import { qwen21EditHref } from '@/lib/workflows/qwen21'
+import { editHref } from '@/lib/workflows/generate-link'
+import { PAGE_PATH, pageOf } from '@/lib/workflows/preset-families'
 import { useKiosk } from '@/app/providers'
 
 export default function GalleryInspector() {
@@ -156,8 +157,10 @@ export default function GalleryInspector() {
     // The checkpoint too: a Pony render on an imported finetune is only that
     // render again with the same file in the Model picker.
     if (preset) params.set('model', galleryMetadataToGenerationParams(selected.metadata).ariaModel ?? 'base')
-    router.push(`${isVideo ? '/generate-videos' : '/generate'}?${params}`)
-    toast.success(`Settings sent to ${isVideo ? 'Generate Videos' : 'Generate'} page`)
+    // An edit's settings belong on Edit Image, every other picture's on Generate.
+    const edit = !isVideo && pageOf(preset?.id) === 'edit'
+    router.push(`${isVideo ? '/generate-videos' : PAGE_PATH[edit ? 'edit' : 'image']}?${params}`)
+    toast.success(`Settings sent to ${isVideo ? 'Generate Videos' : edit ? 'Edit Image' : 'Generate'} page`)
   }
 
   // "Send as base" — open the Generate page with this image preloaded as the
@@ -263,15 +266,15 @@ export default function GalleryInspector() {
               <ImagePlus className="h-4 w-4 mr-2" /> Send as base image
             </Button>
           )}
-          {/* Qwen-Image 2.1 Edit with this picture as picture 1 — a plain edit,
-              or the character-sheet chip already on. Generate opens pre-filled;
-              nothing is queued from here. */}
+          {/* Edit Image with this picture as picture 1 — a plain edit, or Qwen's
+              character sheet already on. The page opens pre-filled; nothing is
+              queued from here. */}
           {!isVideo && (
             <>
-              <Button variant="outline" className="w-full h-11 text-sm font-semibold" onClick={() => router.push(qwen21EditHref(selected.url))}>
-                <Wand2 className="h-4 w-4 mr-2" /> Edit with Qwen
+              <Button variant="outline" className="w-full h-11 text-sm font-semibold" onClick={() => router.push(editHref(selected.url))}>
+                <Wand2 className="h-4 w-4 mr-2" /> Edit this picture
               </Button>
-              <Button variant="outline" className="w-full h-11 text-sm font-semibold" onClick={() => router.push(qwen21EditHref(selected.url, 'sheet'))}>
+              <Button variant="outline" className="w-full h-11 text-sm font-semibold" onClick={() => router.push(editHref(selected.url, 'sheet'))}>
                 <LayoutGrid className="h-4 w-4 mr-2" /> Character sheet
               </Button>
             </>

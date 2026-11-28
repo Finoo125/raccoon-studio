@@ -283,6 +283,15 @@ describe('buildEnhanceArgs — H3 keyframes and reference continuations', () => 
     expect(a.singleShot).toBe(true)
   })
 
+  // A start picture alone opens the clip and defines no path to cut through: the video helper plans a cut to her face
+  // after it (2026-11-09). A middle or end picture still forces one shot, and so does the form asking for one.
+  it('lets a clip with only a start picture cut, unless the form asks for one shot', () => {
+    const start = { ...ref, keyframes: { start: kf.start } }
+    expect(args({ workflowId: H3, params: start, keyframeImages: [shots[0]] }).singleShot).toBe(false)
+    expect(args({ workflowId: H3, params: { ...start, singleShot: true }, keyframeImages: [shots[0]] }).singleShot).toBe(true)
+    expect(args({ workflowId: H3, params: { ...ref, keyframes: { start: kf.start, end: kf.end } }, keyframeImages: [shots[0], shots[2]] }).singleShot).toBe(true)
+  })
+
   it('drops a keyframe whose picture could not be read from BOTH lists', () => {
     const a = args({ workflowId: H3, params: ref, keyframeImages: [shots[0], shots[2]] })
     expect(a.imageB64).toEqual(['A', 'C'])

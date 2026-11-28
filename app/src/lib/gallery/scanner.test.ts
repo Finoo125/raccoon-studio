@@ -107,3 +107,32 @@ describe('sidecar tags + id codec', () => {
     expect(fs.existsSync(path.join(path.dirname(tmp), `${out}.json`))).toBe(false)
   })
 })
+
+describe('film renders stay out of the gallery', () => {
+  it('never lists film renders', async () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'rs-film-gallery-'))
+    const old = { o: process.env.COMFYUI_OUTPUT_DIR, c: process.env.RACCOON_GALLERY_CACHE, s: process.env.RACCOON_SIDECAR_DIR }
+    try {
+      process.env.COMFYUI_OUTPUT_DIR = out
+      process.env.RACCOON_GALLERY_CACHE = path.join(out, 'cache.json')
+      process.env.RACCOON_SIDECAR_DIR = path.join(out, 'sidecars')
+      // scanRaw returns nothing at all without images/ (every real install has it).
+      fs.mkdirSync(path.join(out, 'images'), { recursive: true })
+      for (const rel of ['film/j1/a.mp4', 'video/MinimaxH3/2026-11-19/b.mp4']) {
+        fs.mkdirSync(path.dirname(path.join(out, rel)), { recursive: true })
+        fs.writeFileSync(path.join(out, rel), 'x')
+      }
+      const { vi } = await import('vitest')
+      vi.resetModules()
+      const fresh = await import('./scanner')
+      expect(fresh.scanGallery({}, true).map((i) => i.filename)).toEqual(['b.mp4'])
+    } finally {
+      // Assigning undefined would store the string "undefined": restore, or delete.
+      const restore = (k: string, v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+      restore('COMFYUI_OUTPUT_DIR', old.o)
+      restore('RACCOON_GALLERY_CACHE', old.c)
+      restore('RACCOON_SIDECAR_DIR', old.s)
+      fs.rmSync(out, { recursive: true, force: true })
+    }
+  })
+})

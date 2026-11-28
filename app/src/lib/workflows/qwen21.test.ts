@@ -4,8 +4,8 @@ import {
   QWEN21_BASE_UNET, QWEN21_TURBO_UNET, QWEN21_PE_T2I,
   qwen21EditBaseCandidate, QWEN21_BFS_LORAS,
   toggleEditChip, qwen21EditProblem, editUploadName, QWEN21_BFS_PROMPT, QWEN21_SHEET_PROMPT,
-  qwen21EditHref, qwen21EditLinkPatch, headSwapChipDisabled, bfsVariantFor, jobBatchSize,
-  QWEN21_EXPERIMENTAL, editPictureLimit, pickEditTask, qwen21BfsUrl,
+  qwen21EditLinkPatch, bfsVariantFor, jobBatchSize,
+  QWEN21_EXPERIMENTAL, editPictureLimit, qwen21BfsUrl,
 } from './qwen21'
 import { workflows } from './index'
 import { simpleImageValues } from './simple-values'
@@ -263,7 +263,7 @@ describe('qwen21 post-processing', () => {
 
 describe('qwen21 prompt enhancer', () => {
   it('emits no enhancer when the toggle is off', () => {
-    const wf = qwen21TurboWorkflow.buildPrompt({ ...base, qwen21Enhancer: QWEN21_PE_T2I })
+    const wf = qwen21TurboWorkflow.buildPrompt({ ...base, enhancerFile: QWEN21_PE_T2I })
     expect(wf['q:enhance']).toBeUndefined()
     expect(wf['q:pe']).toBeUndefined()
     expect(wf['q:enc'].inputs.prompt).toBe(base.prompt)
@@ -271,7 +271,7 @@ describe('qwen21 prompt enhancer', () => {
 
   it('renders the literal prompt when the toggle is on but the model was never confirmed', () => {
     // A toggle restored from a saved session on an install without the 9.5 GB
-    // enhancer: the form never sets qwen21Enhancer, so nothing may reference it.
+    // enhancer: the form never sets enhancerFile, so nothing may reference it.
     const wf = qwen21TurboWorkflow.buildPrompt({ ...base, promptEnhancer: true })
     expect(wf['q:enhance']).toBeUndefined()
     expect(wf['q:pe']).toBeUndefined()
@@ -279,7 +279,7 @@ describe('qwen21 prompt enhancer', () => {
   })
 
   it('routes the prompt through its own enhancer model when both are present', () => {
-    const wf = qwen21TurboWorkflow.buildPrompt({ ...base, promptEnhancer: true, qwen21Enhancer: QWEN21_PE_T2I })
+    const wf = qwen21TurboWorkflow.buildPrompt({ ...base, promptEnhancer: true, enhancerFile: QWEN21_PE_T2I })
     expect(wf['q:pe'].inputs).toMatchObject({ clip_name: QWEN21_PE_T2I })
     expect(wf['q:enhance'].class_type).toBe('TextGenerate')
     expect(wf['q:enhance'].inputs).toMatchObject({
@@ -291,7 +291,7 @@ describe('qwen21 prompt enhancer', () => {
   })
 
   it('keeps the stock system prompt free of its leftover chat wrapper', () => {
-    const wf = qwen21TurboWorkflow.buildPrompt({ ...base, promptEnhancer: true, qwen21Enhancer: QWEN21_PE_T2I })
+    const wf = qwen21TurboWorkflow.buildPrompt({ ...base, promptEnhancer: true, enhancerFile: QWEN21_PE_T2I })
     const sys = String(wf['q:enhance'].inputs.system_prompt)
     expect(sys).not.toContain('<|im_start|>')
     expect(sys).not.toContain('<|im_end|>')
@@ -301,7 +301,7 @@ describe('qwen21 prompt enhancer', () => {
     // The stock prompt's Step 2 picks a ratio from the subject unless the user
     // states one, and its opening sentence names the orientation.
     const at = (width: number, height: number) =>
-      qwen21TurboWorkflow.buildPrompt({ ...base, width, height, promptEnhancer: true, qwen21Enhancer: QWEN21_PE_T2I })['q:enhance'].inputs.prompt
+      qwen21TurboWorkflow.buildPrompt({ ...base, width, height, promptEnhancer: true, enhancerFile: QWEN21_PE_T2I })['q:enhance'].inputs.prompt
     expect(at(832, 1216)).toBe(`${base.prompt}\n\nAspect ratio: 2:3`)
     expect(at(1344, 768)).toBe(`${base.prompt}\n\nAspect ratio: 16:9`)
     expect(at(1024, 1024)).toBe(`${base.prompt}\n\nAspect ratio: 1:1`)
@@ -412,7 +412,7 @@ describe('qwen21 edit preset', () => {
   })
 
   it('leaves the enhancer out — the t2i enhancer never sees the pictures', () => {
-    const wf = edit.buildPrompt({ ...base, qwenReferences: pics, promptEnhancer: true, qwen21Enhancer: QWEN21_PE_T2I })
+    const wf = edit.buildPrompt({ ...base, qwenReferences: pics, promptEnhancer: true, enhancerFile: QWEN21_PE_T2I })
     expect(wf['q:enhance']).toBeUndefined()
     expect(wf['q:enc'].inputs.prompt).toBe(base.prompt)
   })
@@ -490,7 +490,7 @@ describe('qwen21 prefix cache', () => {
 
 describe('qwen21 enhancer settings (measured)', () => {
   it('runs the enhancer with thinking on and a 2560-token cap', () => {
-    const wf = qwen21TurboWorkflow.buildPrompt({ ...base, promptEnhancer: true, qwen21Enhancer: QWEN21_PE_T2I })
+    const wf = qwen21TurboWorkflow.buildPrompt({ ...base, promptEnhancer: true, enhancerFile: QWEN21_PE_T2I })
     // Measured 2026-10-01, 5 prompts x 6 seeds (qwen21-enhancer.live.test.ts):
     // thinking off leaked its reasoning ("Step 1 —", "The user's brief is…")
     // into 8/30 prompts; thinking on 0/30, none truncated, longest 4678 chars.
@@ -511,12 +511,6 @@ describe('qwen21 edit chips and guards', () => {
       .toEqual({ editChip: undefined, prompt: `${QWEN21_BFS_PROMPT}, smiling` })
   })
 
-  it("Simple's task buttons: picking the lit one changes nothing, 'Change something' turns the chip off", () => {
-    expect(pickEditTask('sheet', QWEN21_SHEET_PROMPT, 'sheet')).toEqual({ editChip: 'sheet', prompt: QWEN21_SHEET_PROMPT })
-    expect(pickEditTask(undefined, 'make it night', undefined)).toEqual({ editChip: undefined, prompt: 'make it night' })
-    expect(pickEditTask('sheet', QWEN21_SHEET_PROMPT, undefined)).toEqual({ editChip: undefined, prompt: '' })
-    expect(pickEditTask(undefined, 'make it night', 'bfs')).toEqual({ editChip: 'bfs', prompt: QWEN21_BFS_PROMPT })
-  })
 
   it('the BFS download URL names the build the builder loads', () => {
     expect(qwen21BfsUrl('alternative')).toBe(`https://huggingface.co/Alissonerdx/BFS-Best-Face-Swap/resolve/main/${QWEN21_BFS_LORAS.alternative}`)
@@ -545,49 +539,26 @@ describe('qwen21 edit chips and guards', () => {
 })
 
 describe('qwen21 edit links', () => {
-  // Review Focus: a gallery under a non-ASCII user folder.
-  it.each([
-    '/api/comfyui/view?filename=a.png&subfolder=images%2FQWEN21&type=output',
-    '/api/gallery/file?path=C:/Users/Jörg/Bilder/my pic #2 & more.png',
-  ])('round-trips %s unchanged', (url) => {
-    const href = qwen21EditHref(url, 'sheet')
-    expect(href.startsWith('/generate?')).toBe(true)
-    const q = new URLSearchParams(href.slice('/generate?'.length))
-    expect(q.get('workflow')).toBe('qwen21-edit')
-    expect(q.get('ref')).toBe(url)
-    expect(q.get('chip')).toBe('sheet')
-  })
-
-  it('carries no chip for a plain edit', () => {
-    expect(new URLSearchParams(qwen21EditHref('/x.png').split('?')[1]).get('chip')).toBeNull()
-  })
-
+  // The links themselves are editHref (generate-link.test.ts).
   // Review Focus: a link lands on a restored session that may hold old pictures and a chip.
   // A ?workflow= link skips the session restore, so the prompt then holds the
   // first preset's default (Anima's "masterpiece, best quality, safe, ") —
   // junk as an edit instruction.
   it('makes the linked picture picture 1 alone, clears a stale chip and starts an empty instruction', () => {
     expect(qwen21EditLinkPatch('new.png', false))
-      .toEqual({ qwenReferences: ['new.png'], editChip: undefined, prompt: '' })
+      .toEqual({ qwenReferences: ['new.png'], editChip: undefined, editTask: 'change', prompt: '' })
   })
 
-  it('turns the sheet chip on with its instruction for a sheet link', () => {
+  // Final review #1/#3: the link brings its task; the sheet writes its own instruction, the box stays empty.
+  it('picks Character sheet for a sheet link', () => {
     expect(qwen21EditLinkPatch('new.png', true))
-      .toEqual({ qwenReferences: ['new.png'], editChip: 'sheet', prompt: QWEN21_SHEET_PROMPT })
+      .toEqual({ qwenReferences: ['new.png'], editChip: 'sheet', editTask: 'sheet', prompt: '' })
   })
 })
 
 // Final review 2026-10-02.
 describe('qwen21 edit — review fixes', () => {
   const none = { alternative: false, 'v1.1': false }
-
-  // A restored or offline-at-load session left the chip pressed AND disabled.
-  it('the head-swap chip can always be turned off, and only turned on once a build is listed', () => {
-    expect(headSwapChipDisabled(none, 'bfs')).toBe(false)
-    expect(headSwapChipDisabled(none, undefined)).toBe(true)
-    expect(headSwapChipDisabled(none, 'sheet')).toBe(true)
-    expect(headSwapChipDisabled({ alternative: false, 'v1.1': true }, undefined)).toBe(false)
-  })
 
   // Only v1.1 downloaded: the default (Alternative) was refused as "not installed".
   it('an unpicked BFS build falls back to the one that is installed', () => {

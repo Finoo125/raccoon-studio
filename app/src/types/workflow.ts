@@ -1,5 +1,6 @@
 import type { ComfyUIPrompt } from './comfyui'
 import type { LoraFamily } from '@/lib/models/lora-family'
+import type { CameraSetting, EditTaskId, NewShape, Pad, RelightSetting } from '@/lib/workflows/edit-tasks'
 
 export interface AspectRatio {
   label: string
@@ -82,13 +83,13 @@ export interface GenerationParams {
   krea2ProjectorStrength?: number
   promptEnhancer?: boolean
   /**
-   * Qwen-Image 2.1 only: filename of the prompt-enhancer model — a separate
-   * 9.5 GB Qwen3.5-9B, not the loaded text encoder as with Krea2. Same
-   * form-confirms-then-injects rule as `krea2RefusalLora`: set only once ComfyUI
-   * lists the file, so a toggle left on in a saved session cannot fail the job.
-   * Absent ⇒ no enhancer, whatever `promptEnhancer` says.
+   * The preset's `enhancerFile` (Qwen-Image 2.1's 9.5 GB Qwen3.5-9B, FLUX 3
+   * Klein's upsampler), set by the form only once ComfyUI lists the file — the
+   * form-confirms-then-injects rule of `krea2RefusalLora`, so a toggle left on
+   * in a saved session cannot fail the job. For those presets: absent ⇒ no
+   * enhancer, whatever `promptEnhancer` says.
    */
-  qwen21Enhancer?: string
+  enhancerFile?: string
   /**
    * Qwen-Image 2.1 Edit preset only: ComfyUI input-dir filenames of the
    * pictures, in order — picture 1 is the one being edited, 2-4 references.
@@ -104,6 +105,28 @@ export interface GenerationParams {
   editChip?: 'bfs' | 'sheet'
   /** Which BFS head-swap LoRA the 'bfs' chip loads. Absent ⇒ 'alternative'. */
   bfsVariant?: 'alternative' | 'v1.1'
+  /** Edit Image's task (`lib/workflows/edit-tasks.ts`): it writes the instruction, `prompt` holds only the user's words. Absent on jobs from before tasks and on Film API jobs. */
+  editTask?: EditTaskId
+  /** Edit Image: how many versions one Generate press makes (1–4). */
+  versions?: number
+  /** Edit Image, stamped per job: the Generate press it belongs to, and the picture 1 it was made from. */
+  editGroup?: string
+  editFrom?: string
+  /** Edit Image: change the whole picture (default) or only the marked area. */
+  editWhere?: 'whole' | 'area'
+  /** Edit Image, Marked area: the mask PNG (input file, white = change), the crop it renders, and its edge in px. */
+  editMask?: string
+  editBox?: { x: number; y: number; w: number; h: number }
+  editGrow?: number
+  editSoft?: number
+  /** Edit Image, Expand: percent added on every side (10 / 25 / 50; absent = 25). New shape: the shape to pad to (absent = 16:9). */
+  expandBy?: number
+  newShape?: NewShape
+  /** Edit Image, stamped per job at Generate: picture 1's grey border for Expand / New shape, in pixels. */
+  editPad?: Pad
+  /** Edit Image, Relight and Camera angle controls; a job carries Relight's stamped (jobFields). */
+  editRelight?: RelightSetting
+  editCamera?: CameraSetting
   inputImage?: string
   /** Enable ReActor face swap, using `inputImage` as the source face. */
   faceSwap?: boolean
@@ -146,7 +169,7 @@ export interface GenerationParams {
   faceModel?: string
   /** Run the final upscale stage (net 1.5×). On by default; absent counts as on. */
   upscale?: boolean
-  /** Run the face detailer stage. On by default; absent counts as on. */
+  /** Run the face detailer stage. On by default; absent counts as on — except H3 Image, whose defaultParams set it off. */
   detailer?: boolean
   /**
    * Decode the latent in tiles instead of all at once. VAE decode is the peak-VRAM
@@ -220,6 +243,8 @@ export interface WorkflowDefinition {
   supportsInputImage: boolean
   /** Whether the workflow has an optional final upscale stage. */
   supportsUpscale: boolean
+  /** The upscale switch's own label and hint, where `upscale` means something else (H3 Image: 16 MP). */
+  upscaleTile?: { label: string; hint: string }
   /** Whether the workflow supports the optional face detailer stage. */
   supportsDetailer: boolean
   /** Whether the workflow supports base-image modes (img2img/inpaint/outpaint). */
@@ -237,10 +262,22 @@ export interface WorkflowDefinition {
    * - 'lora'       → applied to a LoraLoader node.
    * - 'checkpoint' → replaces CheckpointLoaderSimple.ckpt_name (SDXL family).
    * - 'unet'       → replaces UNETLoader.unet_name (diffusion families:
-   *                  z-image/ernie/anima). File lives in diffusion_models/.
+   *                  z-image/anima/krea2/qwen21). File lives in diffusion_models/.
    *                  No strength (full model swap, not an additive layer).
    */
   ariaModelKind: 'checkpoint' | 'lora' | 'unet'
+  /**
+   * A separate model the preset's prompt enhancer runs on (a `text_encoders/`
+   * file loaded by CLIPLoader). Absent = the enhancer runs on the loaded text
+   * encoder (Krea2, MOSS) or the preset has none. The form disables the switch
+   * until ComfyUI lists the file and passes it as `params.enhancerFile`.
+   */
+  enhancerFile?: string
+  /**
+   * A built-in LoRA the preset cannot render without (MOSS Edit's edit LoRA, MOSS
+   * Turbo's DMD LoRA). Until ComfyUI lists it the preset reads as not downloaded.
+   */
+  requiredLora?: string
   /**
    * The preset samples an explicit distilled sigma list (Qwen-Image 2.1 Turbo),
    * so Expert Mode's steps and scheduler do not apply — only sampler and CFG.
@@ -252,6 +289,13 @@ export interface WorkflowDefinition {
    * ratios and the batch size — the canvas follows picture 1, one per job.
    */
   referenceSlots?: number
+  /**
+   * The task chips an edit preset offers besides "Change something" (Qwen-Image
+   * 2.1 Edit: character sheet, head swap). Absent = none: MOSS and FLUX 3 Klein
+   * edit by instruction only. Switching to a preset that lacks the lit chip turns
+   * it off (switchPresetParams).
+   */
+  editTasks?: NonNullable<GenerationParams['editChip']>[]
   /**
    * Tag models (Pony, Illustrious, Anima) want comma-separated Danbooru tags;
    * absent = plain sentences. Read by the Prompt Helper through `promptStyleOf`.

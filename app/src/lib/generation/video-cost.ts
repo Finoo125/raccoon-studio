@@ -61,8 +61,8 @@ export function renderUnits(workflowId: string | undefined, p: VideoGenerationPa
  * LTX truncates after its half-res first pass, stock H3 drops 20 steps to 6,
  * and Eros only has 8 to drop to 6 — which is why its candidates save so little.
  */
-// hybrid: 8 of 13 steps, unmeasured — the step ratio plus a little overhead. sparseref: 6 of 8 steps, unmeasured.
-export const HUNT_SHARE = { ltx: 0.65, h3: 0.42, eros: 0.84, hybrid: 0.65, sparseref: 0.75 } as const
+// hybrid: 8 of 13 steps, unmeasured — the step ratio plus a little overhead. sparseref, prism: 6 of 8 steps, unmeasured.
+export const HUNT_SHARE = { ltx: 0.65, h3: 0.42, eros: 0.84, hybrid: 0.65, sparseref: 0.75, prism: 0.75 } as const
 
 /** `N` candidates plus the keeper's re-render, as a multiple of one render. */
 export function huntMultiplier(
@@ -79,7 +79,9 @@ export function huntMultiplier(
         ? HUNT_SHARE.hybrid
         : p.h3Checkpoint === 'sparseref'
           ? HUNT_SHARE.sparseref
-          : HUNT_SHARE.h3
+          : p.h3Checkpoint === 'prism'
+            ? HUNT_SHARE.prism
+            : HUNT_SHARE.h3
   return huntCount * share + 1
 }
 

@@ -40,3 +40,13 @@ export function inputViewUrl(name: string): string {
   const filename = slash >= 0 ? name.slice(slash + 1) : name
   return `/api/comfyui/view?filename=${encodeURIComponent(filename)}&subfolder=${encodeURIComponent(subfolder)}&type=input`
 }
+
+/** Natural size of a picture in ComfyUI's input dir (Edit Image's Expand / New shape stamp their border from it). */
+export function pictureSize(name: string): Promise<{ w: number; h: number }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight })
+    img.onerror = () => reject(new Error(`Could not load ${name}`))
+    img.src = inputViewUrl(name)
+  })
+}

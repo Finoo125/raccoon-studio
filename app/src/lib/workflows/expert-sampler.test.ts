@@ -106,7 +106,7 @@ describe('expert mode through the workflow registry', () => {
     if (w.distilledSchedule) {
       // Sampler and CFG only: steps and scheduler would take it off the sigma
       // list it was distilled for (qwen21.ts).
-      const main = wf['q:sampler']
+      const main = Object.entries(wf).find(([nodeId, n]) => n.class_type === 'SamplerCustom' && !nodeId.startsWith('hires:'))![1]
       expect(main.class_type).toBe('SamplerCustom')
       expect(main.inputs.cfg).toBe(3.5)
       expect(wf[(main.inputs.sampler as [string, number])[0]].inputs.sampler_name).toBe('euler_ancestral')

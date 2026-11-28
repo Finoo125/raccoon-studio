@@ -166,7 +166,7 @@ const PE_RATIOS: [string, number][] = [
  * sentence names the orientation — so an unstated ratio lets it write "vertical"
  * for a 16:9 canvas.
  */
-function peRatio(width: number, height: number): string {
+export function peRatio(width: number, height: number): string {
   const r = Math.log(width / height)
   return PE_RATIOS.reduce((best, cur) =>
     Math.abs(Math.log(cur[1]) - r) < Math.abs(Math.log(best[1]) - r) ? cur : best,
@@ -300,6 +300,7 @@ function qwen21Preset(v: Qwen21Variant): WorkflowDefinition {
     supportsLoRA: true,
     loraFamily: 'qwen21',
     supportsPromptEnhancer: !v.edit,
+    enhancerFile: v.edit ? undefined : QWEN21_PE_T2I,
     supportsInputImage: true,
     supportsUpscale: true,
     supportsDetailer: true,
@@ -311,6 +312,7 @@ function qwen21Preset(v: Qwen21Variant): WorkflowDefinition {
     ariaModelKind: 'unet',
     distilledSchedule: v.sigmas ? true : undefined,
     referenceSlots: v.edit ? QWEN21_EDIT_SLOTS : undefined,
+    editTasks: v.edit ? ['sheet', 'bfs'] : undefined,
     aspectRatios: QWEN21_RATIOS,
     defaultParams: {
       width: 832,
@@ -348,8 +350,8 @@ function qwen21Preset(v: Qwen21Variant): WorkflowDefinition {
       // Prompt enhancer, by node presence (the Krea2 pattern — no switch node,
       // no bool("false") trap). Needs the toggle AND the confirmed file, and no
       // references: this is the text-to-image enhancer, it never sees them.
-      if (params.promptEnhancer === true && params.qwen21Enhancer && refs.length === 0) {
-        wf['q:pe'].inputs.clip_name = params.qwen21Enhancer
+      if (params.promptEnhancer === true && params.enhancerFile && refs.length === 0) {
+        wf['q:pe'].inputs.clip_name = params.enhancerFile
         wf['q:enhance'].inputs.prompt = `${params.prompt}\n\nAspect ratio: ${peRatio(params.width, params.height)}`
         // Follows the render seed: a fixed enhancer seed made one bad draw fail
         // every time for a given prompt on Krea2.
@@ -544,14 +546,6 @@ export function toggleEditChip(current: EditChip | undefined, prompt: string, ch
   return { editChip: chip, prompt: CHIP_TEXT[chip] }
 }
 
-/**
- * Simple's "What to do" buttons: one is always lit, so picking the lit one
- * changes nothing, and "Change something" (no chip) turns the chip off.
- */
-export function pickEditTask(current: EditChip | undefined, prompt: string, task: EditChip | undefined): { editChip: EditChip | undefined; prompt: string } {
-  if (task === current) return { editChip: current, prompt }
-  return toggleEditChip(current, prompt, (task ?? current)!)
-}
 
 /** Why an edit cannot be queued yet, or null. `bfsReady`: the chosen BFS file is listed. */
 export function qwen21EditProblem(pictures: string[] | undefined, chip: EditChip | undefined, bfsReady: boolean): string | null {
@@ -571,14 +565,6 @@ export function editUploadName(): string {
   return `qwen-edit-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}.png`
 }
 
-/** Generate on the Edit preset with `imageUrl` as picture 1 — the gallery's
- *  "Edit with Qwen" and, with the sheet chip, "Character sheet". */
-export function qwen21EditHref(imageUrl: string, chip?: 'sheet'): string {
-  const q = new URLSearchParams({ workflow: 'qwen21-edit', ref: imageUrl })
-  if (chip) q.set('chip', chip)
-  return `/generate?${q}`
-}
-
 /**
  * What a gallery link does to the form once its picture is uploaded: the
  * picture becomes picture 1 alone — a restored session's old pictures would
@@ -586,20 +572,13 @@ export function qwen21EditHref(imageUrl: string, chip?: 'sheet'): string {
  * instruction starts fresh: a `?workflow=` link skips the session restore, so
  * the prompt then holds the first preset's default, junk as an instruction.
  */
-export function qwen21EditLinkPatch(picture: string, sheet: boolean): Pick<GenerationParams, 'qwenReferences' | 'editChip' | 'prompt'> {
+export function qwen21EditLinkPatch(picture: string, sheet: boolean): Pick<GenerationParams, 'qwenReferences' | 'editChip' | 'editTask' | 'prompt'> {
+  // The task writes the sheet's instruction (edit-tasks.ts); the box keeps only the user's words.
   return sheet
-    ? { qwenReferences: [picture], editChip: 'sheet', prompt: QWEN21_SHEET_PROMPT }
-    : { qwenReferences: [picture], editChip: undefined, prompt: '' }
+    ? { qwenReferences: [picture], editChip: 'sheet', editTask: 'sheet', prompt: '' }
+    : { qwenReferences: [picture], editChip: undefined, editTask: 'change', prompt: '' }
 }
 
-/**
- * Whether the head-swap chip is disabled: it turns on once a BFS build is
- * listed, and can always be turned off — a session restored after the files
- * went, or loaded while ComfyUI was still starting, must not leave it stuck on.
- */
-export function headSwapChipDisabled(installed: Record<BfsVariant, boolean>, chip: EditChip | undefined): boolean {
-  return chip !== 'bfs' && !installed.alternative && !installed['v1.1']
-}
 
 /** The BFS build a head swap uses: the user's pick, else the default
  *  (Alternative) unless only v1.1 is installed. */

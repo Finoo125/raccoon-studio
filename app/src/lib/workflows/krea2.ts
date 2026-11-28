@@ -228,7 +228,8 @@ function krea2Workflow(v: Krea2Variant): WorkflowDefinition {
       // as an LLM, so it costs no extra download. Off → the node is deleted and
       // CLIPTextEncode takes the literal string. Expressing the toggle by node
       // presence rather than a baked PrimitiveBoolean also avoids ComfyUI's
-      // bool("false") === True coercion trap (see ernie-turbo.ts).
+      // bool("false") === True coercion trap (a PrimitiveBoolean fed "false"
+      // reads as on).
       if (params.promptEnhancer === true) {
         wf['k:enhance'].inputs.prompt = ENHANCER_SYSTEM_PROMPT + params.prompt
       } else {

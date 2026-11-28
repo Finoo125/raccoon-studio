@@ -68,7 +68,7 @@ describe.skipIf(!LIVE)('Qwen-Image 2.1 — live', () => {
   }
 
   it('turbo: enhancer on', () =>
-    check('turbo/enhancer', 'qwen21-turbo', p({ promptEnhancer: true, qwen21Enhancer: QWEN21_PE_T2I })), 20 * 60_000)
+    check('turbo/enhancer', 'qwen21-turbo', p({ promptEnhancer: true, enhancerFile: QWEN21_PE_T2I })), 20 * 60_000)
 
   it('turbo: face swap, then a plain render must not come back black', async () => {
     // Krea2 returned black frames for every render after the first swap of a

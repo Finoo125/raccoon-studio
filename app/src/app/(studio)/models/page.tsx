@@ -30,6 +30,8 @@ import { useUiMode } from '@/lib/ui-mode'
 import SimpleAdvancedSwitch from '@/components/SimpleAdvancedSwitch'
 import { GuideChip } from '@/components/GuideLink'
 import SimpleModels from '@/components/models/SimpleModels'
+import { SAM3_FILE } from '@/lib/workflows/edit-select'
+import { BIREFNET_FILE } from '@/lib/workflows/picture-tools'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -327,6 +329,12 @@ const REFERENCE_PRESET: PresetDefinition = {
   files: [],
 }
 
+// Edit Image's tools: SAM 3.1 for Click to select, BiRefNet for Cut out (the page also offers each in place).
+const EDIT_TOOLS: DetailerAsset[] = [
+  { name: SAM3_FILE.name, path: SAM3_FILE.folder, url: SAM3_FILE.url, sizeMb: SAM3_FILE.sizeMb, nodeClass: 'CheckpointLoaderSimple', fieldName: 'ckpt_name' },
+  { name: BIREFNET_FILE.name, path: BIREFNET_FILE.folder, url: BIREFNET_FILE.url, sizeMb: BIREFNET_FILE.sizeMb, nodeClass: 'LoadBackgroundRemovalModel', fieldName: 'bg_removal_name' },
+]
+
 // ─── Catalog ──────────────────────────────────────────────────────────────────
 
 type Category = 'image' | 'video' | 'face' | 'extras'
@@ -433,6 +441,13 @@ const CATALOG: CatalogEntry[] = [
     category: 'extras',
     description: "Qwen's own prompt enhancer, a separate 9.5 GB model: it turns a short idea into the long, literal description Qwen-Image 2.1 renders best — once installed, the Prompt enhancer switch in Generate turns on for the Qwen presets. Plus the two BFS head-swap LoRAs (MIT) for the Edit preset's Head swap chip: Alternative (default) and v1.1. Only swap in a person who has agreed to it. Qwen Research License — research or evaluation use only.",
     files: QWEN21_EXTRAS,
+  },
+  {
+    id: 'edit-tools',
+    name: 'Edit Image tools',
+    category: 'extras',
+    description: "SAM 3.1 for Click to select on Edit Image: one click marks a whole object, Alt-clicks narrow it (Meta's SAM License: free to use, including commercially). BiRefNet for Cut out: a picture with a see-through background (MIT).",
+    files: EDIT_TOOLS,
   },
 ]
 
@@ -581,6 +596,7 @@ export default function ModelsPage() {
         ['reference', REFERENCE_ASSETS],
         ['faceswap', FACESWAP_ASSETS],
         [QWEN21_EXTRAS_PRESET.id, QWEN21_EXTRAS],
+        ['edit-tools', EDIT_TOOLS],
       ] as const
       for (const [prefix, assets] of groups) {
         for (const asset of assets) {

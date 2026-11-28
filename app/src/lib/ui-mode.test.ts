@@ -28,6 +28,11 @@ describe('firstUiMode', () => {
     store.setItem('raccoon-studio:generate-videos-form:v2', '{}')
     expect(firstUiMode(store)).toBe('advanced')
   })
+  it('someone who only ever used Edit Image is a returning user too', async () => {
+    const { firstUiMode } = await import('./ui-mode')
+    store.setItem('raccoon-studio:edit-image-form', '{}')
+    expect(firstUiMode(store)).toBe('advanced')
+  })
   it('a stored choice wins; garbage is ignored', async () => {
     const { firstUiMode, UI_MODE_KEY } = await import('./ui-mode')
     store.setItem('raccoon-studio:generate-form', '{}')

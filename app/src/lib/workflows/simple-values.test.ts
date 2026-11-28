@@ -12,6 +12,12 @@ const anima = getWorkflow('anima-turbo')!
 const krea2 = getWorkflow('krea2-turbo')!
 
 describe('simpleImageValues', () => {
+  it('Simple keeps a preset whose enhancer is on by default on', () => {
+    const qwen = workflows.find((x) => x.id === 'qwen21-turbo')!
+    expect(simpleImageValues({ ...qwen, defaultParams: { ...qwen.defaultParams, promptEnhancer: true } }).promptEnhancer).toBe(true)
+    expect(simpleImageValues(qwen).promptEnhancer).toBe(false)
+  })
+
   it('turns every Advanced-only setting off and keeps what Simple shows', () => {
     const v = simpleImageValues(krea2)
     expect(v).toMatchObject({
@@ -79,6 +85,14 @@ describe('the hidden-keys guard (spec §4)', () => {
 })
 
 describe('advancedImageReasons', () => {
+  it('the enhancer needs Advanced only when it differs from what Simple renders with', () => {
+    const qwen = workflows.find((x) => x.id === 'qwen21-turbo')!
+    const onByDefault = { ...qwen, defaultParams: { ...qwen.defaultParams, promptEnhancer: true } }
+    expect(advancedImageReasons({ promptEnhancer: true }, qwen)).toEqual(['the prompt enhancer'])
+    expect(advancedImageReasons({ promptEnhancer: true }, onByDefault)).toEqual([])
+    expect(advancedImageReasons({ promptEnhancer: false }, onByDefault)).toEqual(['the prompt enhancer'])
+  })
+
   it('an ordinary picture (default negative, fixed seed) stays in Simple', () => {
     expect(advancedImageReasons({ prompt: 'a cat', negativePrompt: anima.defaultParams.negativePrompt, seed: 42 }, anima)).toEqual([])
   })

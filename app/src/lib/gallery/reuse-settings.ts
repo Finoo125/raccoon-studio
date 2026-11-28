@@ -41,7 +41,7 @@ export function presetStamp(workflowId: string) {
  *
  * The gallery records `metadata.workflow` from the **folder** an image was
  * written to (`images/<folder>/<date>/`), which comes from each workflow JSON's
- * `filename_prefix` — so the values are `ZIT`, `ERNIE`, `KREA2`, `QWEN21`,
+ * `filename_prefix` — so the values are `ZIT`, `KREA2`, `QWEN21`,
  * `Anima`, `SDXL`, and none of them is a workflow id or name. Matching them against
  * `id`/`name` therefore always failed, and "Send to Generate" landed on the
  * first preset in the list with the prompt pasted into it.
@@ -53,9 +53,11 @@ export function presetStamp(workflowId: string) {
  */
 const FOLDER_DEFAULT_WORKFLOW: Record<string, string> = {
   ZIT: 'z-image-turbo',
-  ERNIE: 'ernie-turbo',
   KREA2: 'krea2-turbo',
   QWEN21: 'qwen21-turbo',
+  MOSS: 'moss',
+  KLEIN: 'klein',
+  H3IMAGE: 'h3-image',
   ANIMA: 'anima',
   SDXL: 'sdxl',
 }

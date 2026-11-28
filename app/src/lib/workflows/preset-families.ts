@@ -9,9 +9,11 @@ import type { WorkflowDefinition } from '@/types/workflow'
  */
 const FAMILY_NAMES: Record<string, { label: string; prefix: string }> = {
   anima: { label: 'Anima', prefix: 'Anima' },
-  ernie: { label: 'Ernie', prefix: 'Ernie Image' },
   krea2: { label: 'Krea2', prefix: 'Krea2' },
   qwen21: { label: 'Qwen 2.1', prefix: 'Qwen-Image 2.1' },
+  moss: { label: 'MOSS', prefix: 'MOSS' },
+  flux3: { label: 'FLUX 3', prefix: 'FLUX 3' },
+  h3image: { label: 'MiniMax H3', prefix: 'MiniMax H3' },
   zimage: { label: 'Z-Image', prefix: 'Z Image' },
   sdxl: { label: 'SDXL', prefix: 'SDXL' },
 }
@@ -30,13 +32,42 @@ export function presetNameById(id: string): PresetName | undefined {
   return w && presetName(w)
 }
 
-type PresetGroup = { label: string; presets: { w: WorkflowDefinition; variant: string }[] }
+export type PresetGroup = { label: string; presets: { w: WorkflowDefinition; variant: string }[] }
 
-/** Every image preset, grouped by family in registry order. */
-export const PRESET_GROUPS = workflows.reduce<PresetGroup[]>((groups, w) => {
+const groupByFamily = (list: WorkflowDefinition[]) => list.reduce<PresetGroup[]>((groups, w) => {
   const { family, variant } = presetName(w)
   const group = groups.find((g) => g.label === family)
   if (group) group.presets.push({ w, variant })
   else groups.push({ label: family, presets: [{ w, variant }] })
   return groups
 }, [])
+
+/**
+ * The two picture pages. Instruction-edit presets (`referenceSlots`) live on Edit
+ * Image; every other preset, and img2img/inpaint/outpaint with them, on Generate
+ * Image (spec 2026-11-14-image-models-and-edit-page-design.md, part 2).
+ */
+export type ImagePage = 'image' | 'edit'
+export const PAGE_PATH: Record<ImagePage, '/generate' | '/edit-image'> = { image: '/generate', edit: '/edit-image' }
+
+/** The page a preset lives on. Unknown ids (a removed preset, an unstamped picture) and none go to Generate. */
+export function pageOf(workflowId: string | undefined): ImagePage {
+  return workflows.find((w) => w.id === workflowId)?.referenceSlots ? 'edit' : 'image'
+}
+
+// Built once: the form reads these in effect deps, where a fresh array every render would loop.
+const ON: Record<ImagePage, WorkflowDefinition[]> = {
+  image: workflows.filter((w) => pageOf(w.id) === 'image'),
+  edit: workflows.filter((w) => pageOf(w.id) === 'edit'),
+}
+const GROUPS_ON: Record<ImagePage, PresetGroup[]> = { image: groupByFamily(ON.image), edit: groupByFamily(ON.edit) }
+
+/** The presets a page offers, in registry order — the same array on every call. */
+export function presetsOn(page: ImagePage): WorkflowDefinition[] {
+  return ON[page]
+}
+
+/** A page's preset cards, grouped by family — the same array on every call. */
+export function presetGroupsOn(page: ImagePage): PresetGroup[] {
+  return GROUPS_ON[page]
+}

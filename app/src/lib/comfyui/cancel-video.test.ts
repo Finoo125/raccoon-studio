@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { cancelVideoJobs } from './cancel-video'
+import { cancelVideoJobs, interruptPrompts } from './cancel-video'
 import { useQueueStore, type GenerationJob } from './queue'
 
 const job = (over: Partial<GenerationJob>): GenerationJob => ({
@@ -20,10 +20,21 @@ const job = (over: Partial<GenerationJob>): GenerationJob => ({
 })
 
 const fetchCalls = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls
+const bodiesTo = (url: string) =>
+  fetchCalls().filter(([u]) => u === url).map(([, init]) => (init?.body ? JSON.parse(init.body as string) : null))
+const interrupts = () => bodiesTo('/api/comfyui/interrupt')
 
 beforeEach(() => {
   useQueueStore.setState({ jobs: [] })
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')))
+})
+
+describe('interruptPrompts', () => {
+  it('never interrupts blindly: one interrupt per prompt, each naming it', async () => {
+    // An empty id would read as "no id" and interrupt whatever runs: never sent.
+    await interruptPrompts(['x', '', 'y'])
+    expect(interrupts()).toEqual([{ prompt_id: 'x' }, { prompt_id: 'y' }])
+  })
 })
 
 describe('cancelVideoJobs', () => {
@@ -40,10 +51,11 @@ describe('cancelVideoJobs', () => {
 
     await cancelVideoJobs([a, b, done])
 
-    expect(fetchCalls()[0][0]).toBe('/api/comfyui/interrupt')
-    expect(fetchCalls()[1][0]).toBe('/api/comfyui/queue')
+    // Every interrupt names its prompt: ComfyUI then stops it only if it is the one running,
+    // so a Film Studio render running ahead of these jobs is never hit.
+    expect(interrupts()).toEqual([{ prompt_id: 'pa' }, { prompt_id: 'pb' }])
     // The running job's prompt is already dequeued — only pending ids get deleted.
-    expect(JSON.parse(fetchCalls()[1][1].body as string)).toEqual({ delete: ['pb'] })
+    expect(bodiesTo('/api/comfyui/queue')).toEqual([{ delete: ['pb'] }])
 
     const byId = Object.fromEntries(useQueueStore.getState().jobs.map((j) => [j.id, j.status]))
     expect(byId).toEqual({ a: 'cancelled', b: 'cancelled', c: 'done' })
@@ -56,7 +68,7 @@ describe('cancelVideoJobs', () => {
     await cancelVideoJobs([a])
 
     expect(fetchCalls()).toHaveLength(1)
-    expect(fetchCalls()[0][0]).toBe('/api/comfyui/interrupt')
+    expect(interrupts()).toEqual([{ prompt_id: 'p' }])
   })
 
   // A dead ComfyUI must still leave the UI in a terminal state, or the form is

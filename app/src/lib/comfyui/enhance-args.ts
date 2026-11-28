@@ -132,10 +132,13 @@ export function buildEnhanceArgs({
     videoModel: isLtxWorkflow(workflowId) ? 'ltx23' : workflowId,
     // Sent whichever doctrine is writing: only H3's reads it, and the LTX brain
     // swallows unknown kwargs, so this needs no per-model branch.
-    // Keyframes force one shot: a cut between two of them would throw away the
-    // motion path they define. Keyed on what RENDERS, not on what was read —
-    // the guides are in the graph even when a picture failed to reach the writer.
-    singleShot: params.singleShot === true || rendered.length > 0,
+    // A middle or end keyframe forces one shot: a cut between two keyframes would
+    // throw away the motion path they define. A start picture alone defines no
+    // path, so the clip may cut after it (the video helper's planned cut to her
+    // face, 2026-11-09) unless the form asks for one shot. Keyed on what
+    // RENDERS, not on what was read — the guides are in the graph even when a
+    // picture failed to reach the writer.
+    singleShot: params.singleShot === true || rendered.some((k) => k.slot !== 'start'),
   }
 }
 

@@ -1,6 +1,8 @@
 import type { GenerationParams, LoraParam, WorkflowDefinition } from '@/types/workflow'
 import { lorasForSwitch } from '@/lib/workflows/lora-chain'
 import { swapPromptPrefix } from '@/lib/workflows/anime-prompts'
+import { toggleEditChip } from '@/lib/workflows/qwen21'
+import { chipFor, taskFallback, taskOf } from '@/lib/workflows/edit-tasks'
 
 /**
  * The form's params after switching preset `from` → `to` — what the preset
@@ -20,11 +22,21 @@ export function switchPresetParams(
   to: WorkflowDefinition,
   stashed: LoraParam[] | undefined,
 ): GenerationParams {
-  return {
+  const next: GenerationParams = {
     ...p,
     ...to.defaultParams,
     loras: lorasForSwitch(p.loras, from.loraFamily, to.loraFamily, stashed),
     prompt: swapPromptPrefix(p.prompt, from.defaultParams.prompt, to.defaultParams.prompt),
     negativePrompt: swapPromptPrefix(p.negativePrompt ?? '', from.defaultParams.negativePrompt, to.defaultParams.negativePrompt),
+    // A preset that defaults the detailer off (H3 Image) must not switch it off for the next one.
+    ...(from.defaultParams.detailer === false && to.defaultParams.detailer === undefined ? { detailer: undefined } : {}),
   }
+  // A chip the target does not offer turns off; its untouched instruction goes with it.
+  const chipped = next.editChip && !to.editTasks?.includes(next.editChip)
+    ? { ...next, ...toggleEditChip(next.editChip, next.prompt, next.editChip) }
+    : next
+  // A task the target edit model does not offer becomes Change something; the words stay.
+  const tasked = { ...chipped, ...taskFallback(p, to.id)?.params }
+  // The chip follows the task on the target (Klein's sheet → Qwen's sheet chip; Qwen's head swap → none).
+  return { ...tasked, editChip: chipFor(taskOf(tasked), to.editTasks ?? []) }
 }

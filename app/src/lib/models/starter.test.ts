@@ -4,14 +4,17 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   STARTER_MODELS, NO_HARDWARE, H3_STOCK_CKPT, defaultPicks, downloadPlan, isInstalled, recommendedFor,
-  starterFor, versionFor, videoFilesFor, videoStarterFor, whyNot, removalPlan, versionOnDiskMb,
+  starterFor, versionFor, videoFilesFor, videoStarterFor, whyNot, removalPlan, versionOnDiskMb, prismCompactFor, downloadVersion,
 } from './starter'
 import type { Hardware } from '@/lib/hardware'
-import { H3_REF2VA_CKPT, H3_REALISM_LORA, H3_SPARSEREF } from '@/lib/workflows/minimax-h3'
+import { H3_REF2VA_CKPT, H3_REALISM_LORA, H3_SPARSEREF, H3_PRISM } from '@/lib/workflows/minimax-h3'
 import { QWEN21_BFS_LORAS, QWEN21_TURBO_UNET } from '@/lib/workflows/qwen21'
 import { IMAGE_PRESETS } from './image-presets'
+import { MOSS_EDIT_LORA } from '@/lib/workflows/moss'
+import { H3_IMAGE_UNET, H3_IMAGE_TE, H3_IMAGE_VAE, H3_IMAGE_PE } from '@/lib/workflows/h3-image'
+import { MINIMAX_H3_ASSETS } from './minimax-h3-assets'
 
-const card = (vramGb: number | null, ramGb = 32): Hardware => ({ gpuName: 'x', vramGb, ramGb, freeDiskGb: 500 })
+const card = (vramGb: number | null, ramGb = 32, gpuName = 'NVIDIA GeForce RTX 4080'): Hardware => ({ gpuName, vramGb, ramGb, freeDiskGb: 500 })
 const m = (id: string) => STARTER_MODELS.find((x) => x.id === id)!
 
 describe('the table itself', () => {
@@ -39,9 +42,16 @@ describe('fitting a computer', () => {
     expect(versionFor(m('krea2-turbo'), card(8))).toBeNull()
     expect(whyNot(m('krea2-turbo'), card(8))).toBe('Needs 12 GB of graphics memory — yours has 8.')
   })
-  it('12 GB: Krea2 Turbo, Krea2 RAW and Z-Image fit (GGUF test 2026-10-11), Ernie still needs 16', () => {
+  it('12 GB: Krea2 Turbo, Krea2 RAW and Z-Image fit (GGUF test 2026-10-11)', () => {
     for (const id of ['krea2-turbo', 'krea2-raw', 'z-image-turbo']) expect(whyNot(m(id), card(12))).toBeNull()
-    expect(whyNot(m('ernie-turbo'), card(12))).toBe('Needs 16 GB of graphics memory — yours has 12.')
+  })
+  it('Qwen Edit opens Edit Image, and only edit models do', () => {
+    expect(starterFor('qwen21-edit')?.opens).toEqual({ page: 'edit', preset: 'qwen21-edit' })
+    expect(STARTER_MODELS.filter((x) => x.opens.page === 'edit').every((x) => x.group === 'edit')).toBe(true)
+    expect(STARTER_MODELS.filter((x) => x.group === 'edit').every((x) => x.opens.page === 'edit')).toBe(true)
+  })
+  it('Ernie is gone from the setup (removed 2026-11-14)', () => {
+    expect(STARTER_MODELS.some((m) => m.id === 'ernie-turbo')).toBe(false)
   })
   it('video needs 32 GB of RAM, and a 32 GB machine that reports 30.9 still counts', () => {
     expect(whyNot(m('h3-hybrid'), card(24, 16))).toBe('Needs 32 GB of RAM — yours has 16.')
@@ -61,16 +71,58 @@ describe('recommendations', () => {
     expect(recommendedFor('anime', card(16))?.id).toBe('anima-turbo')
     expect(recommendedFor('video', card(16))).toBeNull()
   })
-  it('24 GB: H3 Hybrid for video', () => {
-    expect(recommendedFor('video', card(24))?.id).toBe('h3-hybrid')
+  it('24 GB: H3 PRISM for video (the go-to H3 since 2026-11-24)', () => {
+    expect(recommendedFor('video', card(24))?.id).toBe('h3-prism')
+    expect(videoStarterFor('minimax-h3', 'prism')?.id).toBe('h3-prism')
+    expect(videoFilesFor('minimax-h3', 'prism')[0]).toBe(m('h3-prism').versions[0].files[0].name)
+  })
+  // Owner, 2026-11-27: W6A8 for 12 and 16 GB cards only, the regular file from 24 GB.
+  it('PRISM: the W6A8 file on 12–23 GB cards, the int8 file from 24, nothing below 12', () => {
+    const prism = m('h3-prism')
+    expect(versionFor(prism, card(11.99))?.files[0].name).toBe(H3_PRISM.compactCkpt)
+    expect(versionFor(prism, card(16))?.files[0].name).toBe(H3_PRISM.compactCkpt)
+    expect(versionFor(prism, card(24))?.files[0].name).toBe(H3_PRISM.ckpt)
+    expect(versionFor(prism, card(10))).toBeNull()
+    expect(versionFor(m('h3-eros'), card(16))).toBeNull()
+  })
+  it('PRISM W6A8 only on NVIDIA RTX 30-series and newer (Triton INT8 needs compute capability 8.0); an unknown card gets it', () => {
+    const prism = m('h3-prism')
+    const on = (gpu: string | null) => versionFor(prism, { ...card(16), gpuName: gpu })?.files[0].name
+    for (const gpu of ['NVIDIA GeForce RTX 3060', 'NVIDIA GeForce RTX 5070 Ti', 'NVIDIA RTX A4000', 'NVIDIA RTX 2000 Ada Generation', null]) {
+      expect(on(gpu), String(gpu)).toBe(H3_PRISM.compactCkpt)
+    }
+    for (const gpu of ['AMD Radeon RX 9070 XT', 'NVIDIA GeForce RTX 2080 SUPER', 'NVIDIA GeForce GTX 1080 Ti', 'Quadro RTX 5000', 'Tesla T4']) {
+      expect(on(gpu), gpu).toBeUndefined()
+    }
+    // Not offered there, and a Download (too big is warned, not refused) takes the int8 file, never the W6A8 one.
+    const amd = card(16, 32, 'AMD Radeon RX 9070 XT')
+    expect(whyNot(prism, amd)).toBe('Needs 24 GB of graphics memory — yours has 16.')
+    expect(downloadVersion(prism, amd).files[0].name).toBe(H3_PRISM.ckpt)
+    expect(prismCompactFor(amd, new Set())).toBe(false)
+    // Graphics memory unknown: the setup page, the Download button and the render all take the smaller file.
+    expect(downloadVersion(prism, null).files[0].name).toBe(H3_PRISM.compactCkpt)
+  })
+  it('PRISM renders the file on disk, and the card\'s own version when both or neither are there', () => {
+    const both = new Set([H3_PRISM.ckpt, H3_PRISM.compactCkpt])
+    expect(prismCompactFor(card(16), both)).toBe(true)
+    expect(prismCompactFor(card(32), both)).toBe(false)
+    expect(prismCompactFor(card(32), new Set([H3_PRISM.compactCkpt]))).toBe(true)
+    expect(prismCompactFor(card(16), new Set([H3_PRISM.ckpt]))).toBe(false)
+    expect(prismCompactFor(card(16), new Set())).toBe(true)
+    expect(prismCompactFor(card(32), null)).toBe(false)
+    expect(videoFilesFor('minimax-h3', 'prism', undefined, true)[0]).toBe(H3_PRISM.compactCkpt)
+    const w6 = versionFor(m('h3-prism'), card(16))!.files.filter((f) => !f.optional).map((f) => f.name)
+    expect(isInstalled(m('h3-prism'), new Set(w6))).toBe(true)
   })
   it('8 GB: nothing for photos, Anima for anime', () => {
     expect(recommendedFor('photo', card(8))).toBeNull()
     expect(recommendedFor('anime', card(8))?.id).toBe('anima-turbo')
   })
-  it('12 GB: the photo models fit but none is recommended (untested on a real 12 GB card)', () => {
-    expect(recommendedFor('photo', card(12))).toBeNull()
-    expect(defaultPicks(card(12), new Set())).toEqual(['anima-turbo'])
+  // Owner, 2026-11-14: the small-card models are recommended from 12 GB without a real-card test; Krea2 and
+  // Z-Image still are not recommended below 16. Klein is the pick (decision run D4, spec part 3).
+  it('12 GB: FLUX 3 Klein is the photo pick; Krea2 and Z-Image fit but are not recommended', () => {
+    expect(recommendedFor('photo', card(12))?.id).toBe('klein')
+    expect(defaultPicks(card(12), new Set())).toEqual(['klein', 'anima-turbo'])
   })
   it('pre-ticks photo + anime, never video, and nothing already installed', () => {
     expect(defaultPicks(card(24), new Set())).toEqual(['krea2-turbo', 'anima-turbo'])
@@ -177,7 +229,7 @@ describe('installed, sizes and removal', () => {
   })
   it('Qwen Edit is the Turbo files plus the optional head-swap LoRA; ready without it', () => {
     const edit = m('qwen21-edit')
-    expect(edit.opens).toEqual({ page: 'image', preset: 'qwen21-edit' })
+    expect(edit.opens).toEqual({ page: 'edit', preset: 'qwen21-edit' })
     expect(starterFor('qwen21-edit')?.id).toBe('qwen21-edit')
     // the Turbo preset's optional Lenovo look LoRA (2026-10-14) rides along, then the head-swap LoRA
     expect(names('qwen21-edit', { optional: true })).toEqual(['qwen21_lenovo_ultrareal_v1.safetensors', QWEN21_BFS_LORAS.alternative])
@@ -210,5 +262,45 @@ describe('installed, sizes and removal', () => {
       expect(realism?.optional).toBe(true)
       expect(isInstalled(m(id), new Set(names(id, { optional: false })))).toBe(true)
     }
+  })
+})
+
+describe('small-card models (part 3)', () => {
+  const hw = (vramGb: number): Hardware => ({ ...NO_HARDWARE, vramGb, ramGb: 32 })
+  const row = (id: string) => STARTER_MODELS.find((m) => m.id === id)!
+
+  it('offers MOSS and Klein from 8 GB and recommends one photo model on 12–16 GB', () => {
+    for (const id of ['moss', 'klein', 'moss-edit', 'klein-edit']) expect(whyNot(row(id), hw(8)), id).toBeNull()
+    expect(['moss', 'klein']).toContain(recommendedFor('photo', hw(12))?.id)
+    expect(recommendedFor('photo', hw(16))?.id).toBe('krea2-turbo')
+    expect(recommendedFor('photo', hw(8))).toBeNull()
+  })
+
+  it('MOSS Edit needs its LoRA; MOSS Image does not', () => {
+    const lora = (id: string) => row(id).versions[0].files.find((f) => f.name === MOSS_EDIT_LORA)
+    expect(lora('moss-edit')).toBeDefined()
+    expect(lora('moss-edit')?.optional).toBeFalsy()
+    expect(lora('moss')?.optional ?? true).toBe(true)
+  })
+
+  it('opens each on its own page', () => {
+    expect(row('moss').opens).toEqual({ page: 'image', preset: 'moss' })
+    expect(row('klein').opens).toEqual({ page: 'image', preset: 'klein' })
+    expect(row('moss-edit').opens).toEqual({ page: 'edit', preset: 'moss-edit' })
+    expect(row('klein-edit').opens).toEqual({ page: 'edit', preset: 'klein-edit' })
+  })
+})
+
+describe('MiniMax H3 image downloads (part 4)', () => {
+  const row = (id: string) => IMAGE_PRESETS.find((p) => p.id === id)
+  it('H3 Image shares the H3 video text encoder and MOSS’s encoder as its expander', () => {
+    const files = row('h3-image')!.files
+    const te = MINIMAX_H3_ASSETS.find((a) => a.name === H3_IMAGE_TE)!
+    expect(files.find((f) => f.name === H3_IMAGE_TE)).toMatchObject({ path: 'text_encoders', url: te.url })
+    expect(files.find((f) => f.name === H3_IMAGE_PE)).toMatchObject({ optional: true })
+    expect(files.filter((f) => !f.optional).map((f) => f.name)).toEqual([H3_IMAGE_UNET, H3_IMAGE_TE, H3_IMAGE_VAE])
+  })
+  it('neither is a starter model', () => {
+    expect(STARTER_MODELS.some((s) => /h3-image/.test(s.id))).toBe(false)
   })
 })

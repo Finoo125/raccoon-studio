@@ -74,12 +74,12 @@ describe('parseHandoff', () => {
     expect(params).toHaveProperty('continueFrom', undefined)
     expect(params).toHaveProperty('keyframes', undefined)
   })
-  it('turns a Qwen link into a Qwen Edit prefill for Generate Image', () => {
+  it('turns a Qwen link into a Qwen Edit prefill for Edit Image', () => {
     expect(parseHandoff(encode(qwen()))).toEqual({
-      page: '/generate',
+      page: '/edit-image',
       prefill: {
         workflowId: 'qwen21-edit',
-        params: { qwenReferences: ['video-helper/last-frame.png', 'video-helper/stage-3.png'], editChip: undefined, prompt: 'Match her physique.' },
+        params: { qwenReferences: ['video-helper/last-frame.png', 'video-helper/stage-3.png'], editChip: undefined, editTask: 'change', prompt: 'Match her physique.' },
       },
     })
   })
@@ -91,6 +91,30 @@ describe('parseHandoff', () => {
     })))!.prefill.params
     expect(params.refImageRoles).toEqual(['character', 'face', 'location'])
     expect(params.refAudios).toEqual(['video-helper/mara-voice.wav'])
+  })
+  it("fills the owner's render of a storyboard shot: face only, start/middle/end keyframes, POV, a random seed, the film's folder", () => {
+    const kf = (image: string) => ({ image, width: 736, height: 1344 })
+    const out = parseHandoff(encode(video({
+      h3Checkpoint: 'prism', refImages: ['video-helper/face.png'], refImageRoles: ['face'], seed: -1, pov: true, povGender: 'male',
+      keyframes: { start: kf('video-helper/a.png'), middle: kf('video-helper/b.png'), end: kf('video-helper/c.png') },
+      saveFolder: 'Film-the-prototype', saveName: 'shot3-1',
+    })))!
+    expect(out.prefill.params).toMatchObject({ h3Checkpoint: 'prism', seed: -1, pov: true, povGender: 'male', keyframes: { middle: kf('video-helper/b.png') } })
+    expect(out.prefill.params).not.toHaveProperty('saveFolder')
+    expect(out.prefill.helperSave).toEqual({ folder: 'Film-the-prototype', name: 'shot3-1' })
+    expect(parseHandoff(encode(video()))!.prefill).not.toHaveProperty('helperSave')
+  })
+  it('carries whether the shot may cut: false for a planned cut, true for one shot, unset for an old link', () => {
+    expect(parseHandoff(encode(video({ singleShot: false })))!.prefill.params).toMatchObject({ singleShot: false })
+    expect(parseHandoff(encode(video({ singleShot: true })))!.prefill.params).toMatchObject({ singleShot: true })
+    expect(parseHandoff(encode(video()))!.prefill.params).not.toHaveProperty('singleShot')
+    expect(parseHandoff(encode(video({ singleShot: 'yes' })))).toBeNull()
+  })
+  it('carries the 1.5x take finish when the helper asks, and leaves it unset for an old link', () => {
+    expect(parseHandoff(encode(video({ upscale: true })))!.prefill.params).toMatchObject({ upscale: true })
+    expect(parseHandoff(encode(video({ upscale: false })))!.prefill.params).toMatchObject({ upscale: false })
+    expect(parseHandoff(encode(video()))!.prefill.params).not.toHaveProperty('upscale')
+    expect(parseHandoff(encode(video({ upscale: 'yes' })))).toBeNull()
   })
   it('clears voice samples the link does not set', () => {
     expect(parseHandoff(encode(video()))!.prefill.params).toHaveProperty('refAudios', undefined)
@@ -108,12 +132,17 @@ describe('parseHandoff', () => {
     ['three LoRAs', video({ loras: [1, 2, 3].map((i) => ({ name: `l${i}.safetensors`, strength: 1 })) })],
     ['a LoRA strength above 2', video({ loras: [{ name: 'x.safetensors', strength: 2.5 }] })],
     ['a LoRA with an extra key', video({ loras: [{ name: 'x.safetensors', strength: 1, clip: 1 }] })],
-    ['a negative seed', video({ seed: -1 })],
+    ['a seed below -1', video({ seed: -2 })],
     ['a fractional seed', video({ seed: 1.5 })],
     ['a seed as text', video({ seed: '42' })],
     ['a seed past 2^53', video({ seed: 2 ** 53 })],
     ['an unknown checkpoint', video({ h3Checkpoint: 'dasiwa' })],
-    ['a middle keyframe', video({ keyframes: { middle: { image: 'video-helper/m.png', width: 736, height: 1344 } } })],
+    ['an unknown keyframe slot', video({ keyframes: { after: { image: 'video-helper/m.png', width: 736, height: 1344 } } })],
+    ['POV as text', video({ pov: 'yes' })],
+    ['an unknown POV gender', video({ pov: true, povGender: 'robot' })],
+    ['a save folder that climbs out', video({ saveFolder: '../x', saveName: 'shot1-1' })],
+    ['a save name with a slash', video({ saveFolder: 'Film-x', saveName: 'a/b' })],
+    ['a save name without a folder', video({ saveName: 'shot1-1' })],
     ['a path that climbs out of input/', video({ refImages: ['../secret.png', 'b.png'] })],
     ['a URL as a picture', video({ refImages: ['http://evil.example/x.png', 'b.png'] })],
     ['roles that do not match the pictures', video({ refImageRoles: ['character'] })],

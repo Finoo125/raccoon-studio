@@ -17,7 +17,7 @@ describe('parseBinaryPreview', () => {
     new DataView(payload.buffer).setUint32(0, 1) // type_num = JPEG
     payload.set(JPEG, 4)
 
-    const blob = parseBinaryPreview(frame(1, payload))
+    const blob = parseBinaryPreview(frame(1, payload))?.blob
     expect(blob).not.toBeNull()
     expect(blob!.type).toBe('image/jpeg')
     expect(new Uint8Array(await blob!.arrayBuffer())).toEqual(JPEG)
@@ -31,10 +31,20 @@ describe('parseBinaryPreview', () => {
     payload.set(meta, 4)
     payload.set(JPEG, 4 + meta.length)
 
-    const blob = parseBinaryPreview(frame(4, payload))
+    const blob = parseBinaryPreview(frame(4, payload))?.blob
     expect(blob).not.toBeNull()
     expect(blob!.type).toBe('image/jpeg')
     expect(new Uint8Array(await blob!.arrayBuffer())).toEqual(JPEG)
+  })
+
+  it('hands back the prompt id event 4 carries, so the preview reaches its own job', () => {
+    const meta = new TextEncoder().encode(JSON.stringify({ image_type: 'image/jpeg', prompt_id: 'p-42' }))
+    const payload = new Uint8Array(4 + meta.length + JPEG.length)
+    new DataView(payload.buffer).setUint32(0, meta.length)
+    payload.set(meta, 4)
+    payload.set(JPEG, 4 + meta.length)
+
+    expect(parseBinaryPreview(frame(4, payload))!.promptId).toBe('p-42')
   })
 
   it('honors the mime type declared in the metadata (PNG)', async () => {
@@ -44,7 +54,7 @@ describe('parseBinaryPreview', () => {
     payload.set(meta, 4)
     payload.set(JPEG, 4 + meta.length)
 
-    const blob = parseBinaryPreview(frame(4, payload))
+    const blob = parseBinaryPreview(frame(4, payload))?.blob
     expect(blob!.type).toBe('image/png')
   })
 
@@ -64,7 +74,7 @@ describe('parseBinaryPreview', () => {
     payload.set(head, 0)
     payload.set(JPEG, head.length)
 
-    const blob = parseBinaryPreview(frame(1, payload))
+    const blob = parseBinaryPreview(frame(1, payload))?.blob
     expect(blob).not.toBeNull()
     expect(blob!.type).toBe('image/jpeg')
     // Must extract ONLY the JPEG, with no leading sub-header bytes.

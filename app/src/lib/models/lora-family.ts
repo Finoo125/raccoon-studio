@@ -14,7 +14,16 @@ import { selectionIsStale } from './installed'
  */
 export type LoraFamily =
   | 'sdxl' | 'zimage' | 'anima' | 'ernie' | 'krea2' | 'qwen21' | 'ltx' | 'h3'
-  | 'sd15' | 'flux' | 'qwenimage'
+  | 'sd15' | 'flux' | 'qwenimage' | 'moss' | 'flux3' | 'h3image'
+
+/**
+ * The LoRA family a preset's slots list. MiniMax H3 Image has a family of its own
+ * for its Model picker, but takes H3 LoRAs: same blocks, same keys, and nothing in
+ * the file tells an image LoRA from a video one (ai-toolkit writes `minimax_h3` for both).
+ */
+export function loraPoolFor(family?: LoraFamily): LoraFamily | undefined {
+  return family === 'h3image' ? 'h3' : family
+}
 
 /**
  * Narrow a list of ComfyUI model filenames to the ones that belong to `family` —
@@ -55,4 +64,13 @@ export function visibleForFamily(
  */
 export function loraIsMissing(selected: string, installed: string[], loaded: boolean): boolean {
   return selectionIsStale(selected, installed, loaded)
+}
+
+/**
+ * The Model picker's list for a preset: its family's models, or none for a preset with no
+ * family. Unfiltered, a model picked under another family followed the user in and was
+ * sent to the wrong loader.
+ */
+export function modelsForFamily(names: string[], families: Record<string, LoraFamily | null>, family?: LoraFamily): string[] {
+  return family ? visibleForFamily(names, families, family) : []
 }

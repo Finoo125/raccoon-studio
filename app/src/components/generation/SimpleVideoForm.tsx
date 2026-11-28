@@ -21,7 +21,7 @@ const START: { mode: SimpleVideoMode; label: string; line: string }[] = [
 /** Simple Generate Video (spec §3): model, start from, prompt, shape/length/quality. */
 export default function SimpleVideoForm() {
   const {
-    params, set, setParams, workflow, onDisk, ref2vReady, erosReady, hybridReady, sparserefReady,
+    params, set, setParams, workflow, onDisk, ref2vReady, erosReady, hybridReady, sparserefReady, prismReady,
     setImageB64, seedPreview, setSeedPreview,
   } = useVideoForm()
   const [helperOpen, setHelperOpen] = useState(false)
@@ -37,7 +37,7 @@ export default function SimpleVideoForm() {
     const w = videoWorkflows.find((x) => x.id === id)
     if (w) setParams((p) => modelPatch(p, w, ckpt))
   }
-  const refOk = !isLtx && h3RefCheckpointReady(params.h3Checkpoint, { ref2v: ref2vReady, eros: erosReady, hybrid: hybridReady, sparseref: sparserefReady })
+  const refOk = !isLtx && h3RefCheckpointReady(params.h3Checkpoint, { ref2v: ref2vReady, eros: erosReady, hybrid: hybridReady, sparseref: sparserefReady, prism: prismReady })
   const starts = START.filter((s) => s.mode !== 'ref2v' || refOk)
 
   return (

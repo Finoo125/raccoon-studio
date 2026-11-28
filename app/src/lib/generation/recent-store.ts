@@ -2,8 +2,9 @@
 
 import { create } from 'zustand'
 import type { GalleryImage } from '@/types/gallery'
+import { pageOf, type ImagePage } from '@/lib/workflows/preset-families'
 
-/** How many of the most recent gallery images the generate rail shows. */
+/** How many of the most recent gallery images a picture page's rail shows. */
 export const RECENT_LIMIT = 25
 
 interface RecentImagesState {
@@ -26,9 +27,20 @@ export const useRecentImagesStore = create<RecentImagesState>((set) => ({
         cache: 'no-store',
       })
       const data = (await res.json()) as { images: GalleryImage[] }
-      set({ images: data.images.slice(0, RECENT_LIMIT), loadedOnce: true })
+      // The whole list: each page filters its own pictures out of it (recentFor).
+      set({ images: data.images, loadedOnce: true })
     } catch {
       set({ loadedOnce: true })
     }
   },
 }))
+
+/**
+ * A page's rail: its own pictures, by the preset stamped into each (edits on Edit
+ * Image, the rest on Generate; unstamped and removed presets count as Generate),
+ * newest first, at most RECENT_LIMIT. Filtered before the cap, so edits older
+ * than the newest 25 pictures still show.
+ */
+export function recentFor(images: GalleryImage[], page: ImagePage): GalleryImage[] {
+  return images.filter((i) => pageOf(i.metadata.preset) === page).slice(0, RECENT_LIMIT)
+}

@@ -563,6 +563,24 @@ function Set-PinnedRev([string]$Dir, [string]$Rev, [string]$Name) {
     Add-Log "[PIN] $Name -> $Rev"
 }
 
+# Stop THIS install's ComfyUI before anything writes to its venv. Windows locks a
+# loaded DLL, so pip/uv cannot replace a native package a running ComfyUI holds.
+# On 2026-11-14 the nvidia-vfx 0.1 -> 0.2 upgrade died mid-way that way ("os error
+# 32") and left nvvfx with no __init__.py, so the RTX nodes would fail to import at
+# the next start. The match is on this install's main.py, the same rule
+# start-comfyui-core.ps1 uses, so another program's ComfyUI on 8188 is left alone.
+function Stop-OwnComfyUI {
+    $main = (Join-Path $ComfyDir 'main.py').ToLowerInvariant()
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains($main) })
+    foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    if ($procs.Count -gt 0) {
+        Add-Log "[STOP] ComfyUI ($($procs.Count) process(es)) so its packages can be updated"
+        Write-Info 'Stopped the running ComfyUI so its packages can be updated - start it again afterwards.'
+        Start-Sleep -Seconds 3
+    }
+}
+
 function Install-NodePack([string]$Name, [string]$Url) {
     $dir = Join-Path $cnDir $Name
     $rev = Get-PinnedRev $Name
@@ -589,6 +607,7 @@ function Install-NodePack([string]$Name, [string]$Url) {
     if (Test-Path $req) {
         Invoke-WithSpinner "Installing $Name dependencies" {
             & $uvExe pip install --python $VenvPython -r $req 2>&1 | Add-Content -Path $LogFile -Encoding UTF8
+            if ($LASTEXITCODE -ne 0) { Write-Warn "$Name dependencies did not install cleanly - its nodes may not load. Close ComfyUI and run the installer again." }
         }
     }
 }
@@ -1103,6 +1122,9 @@ elseif (-not $SkipControlNet) {
 }
 
 if (-not (Test-Path $LogDir)) { New-Item -ItemType Directory -Path $LogDir | Out-Null }
+
+# Before the first venv write (-SageOnly below is one); see Stop-OwnComfyUI.
+if (-not $DryRun) { Stop-OwnComfyUI }
 
 # ── -SageOnly: add the extra to an existing install and stop ──────────────────
 # The launcher's "enable it later" path. Everything the full install does before

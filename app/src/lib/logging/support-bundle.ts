@@ -1,11 +1,13 @@
 import ltx23 from '../../../workflows/LTX23.json'
 import ltx23Director from '../../../workflows/LTX23-Director.json'
 import anima from '../../../workflows/image_anima_preview.json'
-import ernie from '../../../workflows/image_ernie_image_turbo.json'
 import sdxl from '../../../workflows/image_sdxl.json'
 import zImage from '../../../workflows/image_z_image_turbo.json'
 import krea2 from '../../../workflows/image_krea2.json'
 import qwen21 from '../../../workflows/image_qwen21.json'
+import moss from '../../../workflows/image_moss.json'
+import klein from '../../../workflows/image_flux3_klein.json'
+import h3Image from '../../../workflows/image_h3_image.json'
 import minimaxH3 from '../../../workflows/MinimaxH3.json'
 
 /**
@@ -89,11 +91,13 @@ export const SCANNED_TEMPLATES: Record<string, unknown> = {
   'LTX23.json': ltx23,
   'LTX23-Director.json': ltx23Director,
   'image_anima_preview.json': anima,
-  'image_ernie_image_turbo.json': ernie,
   'image_sdxl.json': sdxl,
   'image_z_image_turbo.json': zImage,
   'image_krea2.json': krea2,
   'image_qwen21.json': qwen21,
+  'image_moss.json': moss,
+  'image_flux3_klein.json': klein,
+  'image_h3_image.json': h3Image,
   'MinimaxH3.json': minimaxH3,
 }
 

@@ -6,7 +6,7 @@ import type { LoraFamily } from '@/lib/models/lora-family'
  * Shared LoRA plumbing for the image workflows.
  *
  * Each family injects LoRAs differently — SDXL builds a `LoraLoader` chain,
- * Z-Image and Ernie fill an rgthree "Lora Loader Stack", Anima has a single
+ * Z-Image fills an rgthree "Lora Loader Stack", Anima has a single
  * `LoraLoaderModelOnly` — and two of those have a hard slot ceiling (four for
  * the rgthree stack, one for Anima). `prependLoraChain` is the escape hatch: it
  * hangs extra loaders *upstream* of whatever the template already wires.
@@ -36,7 +36,7 @@ export const LORA_STACK_ACK_KEY = 'raccoon-studio:lora-stack-ack'
 export const MAX_LORAS = 10
 
 /** A LoRA the user actually picked. `strength` stays optional so each workflow
- *  keeps its own historical default (Ernie's first slot uses 0.9, not 1). */
+ *  keeps its own historical default. */
 export interface SelectedLora {
   name: string
   strength?: number

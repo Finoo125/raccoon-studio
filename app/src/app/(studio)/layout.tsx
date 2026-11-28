@@ -4,7 +4,7 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { usePathname } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { Wand2, Clapperboard, Images, Film, Package, ScrollText, ExternalLink, SlidersHorizontal, Puzzle, PencilRuler, Settings, Wrench, Archive, LayoutGrid, ChevronDown, Rocket, CircleHelp } from 'lucide-react'
+import { Wand2, Pencil, Clapperboard, Images, Film, Package, ScrollText, ExternalLink, SlidersHorizontal, Puzzle, PencilRuler, Settings, Wrench, Archive, LayoutGrid, ChevronDown, Rocket, CircleHelp } from 'lucide-react'
 import { guideUrl } from '@/lib/portal'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -25,7 +25,7 @@ import ContinueVideoDialog from '@/components/generation/ContinueVideoDialog'
 import HelperHandoff from '@/components/generation/HelperHandoff'
 
 const ICONS: Record<string, LucideIcon> = {
-  Wand2, Clapperboard, Images, SlidersHorizontal, Film, Package, ScrollText, Puzzle, PencilRuler, Wrench, Archive, Settings,
+  Wand2, Pencil, Clapperboard, Images, SlidersHorizontal, Film, Package, ScrollText, Puzzle, PencilRuler, Wrench, Archive, Settings,
 }
 
 /**

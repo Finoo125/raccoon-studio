@@ -1,7 +1,7 @@
 import type { WSMessage } from '@/types/comfyui'
 
 type MessageHandler = (msg: WSMessage) => void
-type PreviewHandler = (blob: Blob) => void
+type PreviewHandler = (blob: Blob, promptId?: string) => void
 
 // ComfyUI binary frame event types (protocol.py BinaryEventTypes).
 const PREVIEW_IMAGE = 1
@@ -46,7 +46,7 @@ function findImageStart(bytes: Uint8Array, from: number): number {
  * actual image signature instead of assuming a fixed 8-byte header, which lets
  * both image (KSampler) and LTX video previews render. Returns null otherwise.
  */
-export function parseBinaryPreview(buf: ArrayBuffer): Blob | null {
+export function parseBinaryPreview(buf: ArrayBuffer): { blob: Blob; promptId?: string } | null {
   if (buf.byteLength < 8) return null
   const view = new DataView(buf)
   const eventType = view.getUint32(0) // big-endian, matches Python ">I"
@@ -57,22 +57,24 @@ export function parseBinaryPreview(buf: ArrayBuffer): Blob | null {
     // longer VideoHelperSuite/LTX layout.
     const bytes = new Uint8Array(buf)
     const start = findImageStart(bytes, 8)
-    if (start === -1) return new Blob([buf.slice(8)], { type: 'image/jpeg' })
+    if (start === -1) return { blob: new Blob([buf.slice(8)], { type: 'image/jpeg' }) }
     const mime = bytes[start] === PNG_SIG[0] ? 'image/png' : 'image/jpeg'
-    return new Blob([buf.slice(start)], { type: mime })
+    return { blob: new Blob([buf.slice(start)], { type: mime }) }
   }
 
   if (eventType === PREVIEW_IMAGE_WITH_METADATA) {
     const metaLen = view.getUint32(4)
     if (buf.byteLength < 8 + metaLen) return null
     let mime = 'image/jpeg'
+    let promptId: string | undefined
     try {
       const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, metaLen)))
       if (typeof meta.image_type === 'string') mime = meta.image_type
+      if (typeof meta.prompt_id === 'string') promptId = meta.prompt_id
     } catch {
       // Malformed metadata — fall back to JPEG.
     }
-    return new Blob([buf.slice(8 + metaLen)], { type: mime })
+    return { blob: new Blob([buf.slice(8 + metaLen)], { type: mime }), promptId }
   }
 
   return null
@@ -101,8 +103,8 @@ export class ComfyUIWebSocket {
 
     this.ws.onmessage = (e) => {
       if (e.data instanceof ArrayBuffer) {
-        const blob = parseBinaryPreview(e.data)
-        if (blob) this.previewHandlers.forEach((h) => h(blob))
+        const preview = parseBinaryPreview(e.data)
+        if (preview) this.previewHandlers.forEach((h) => h(preview.blob, preview.promptId))
         return
       }
       try {

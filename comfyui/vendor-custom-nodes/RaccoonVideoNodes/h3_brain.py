@@ -684,6 +684,19 @@ def _energy_note(energy):
             "middle, land the last beat deliberately.\n")
 
 
+def _keyframes_fix_one_shot(ref_counts):
+    """Whether a reference render's keyframes force one continuous shot.
+
+    A middle or end keyframe does: a cut between two keyframes throws away the
+    motion path they define. A start picture alone defines no path; the clip
+    opens on it and may cut after (the video helper's planned cut to her face,
+    2026-11-09). A keyframe without a slot counts as a later one, the old rule.
+    """
+    if not isinstance(ref_counts, dict):
+        return False
+    return any(not isinstance(k, dict) or k.get("slot") != "start" for k in (ref_counts.get("keyframes") or []))
+
+
 def build_system(*, mode="i2v", duration_s=8.0, pov=False, pov_gender="female",
                  explicit=False, dialogue_tier="standard", energy=5,
                  environment_block="", scenario_block="", camera_block="",
@@ -696,9 +709,9 @@ def build_system(*, mode="i2v", duration_s=8.0, pov=False, pov_gender="female",
     the LTX brain grows options this format has no place for.
     """
     tag = _mode_tag(mode)
-    # Keyframes are one continuous shot whoever is calling: a cut between two of
-    # them throws away the motion path they define.
-    if tag == "ref2va" and isinstance(ref_counts, dict) and ref_counts.get("keyframes"):
+    # A middle or end keyframe means one continuous shot whoever is calling
+    # (`_keyframes_fix_one_shot`); a start picture alone may cut after it.
+    if tag == "ref2va" and _keyframes_fix_one_shot(ref_counts):
         single_shot = True
     lo, hi = shot_budget(duration_s, tag, single_shot)
     d = max(MIN_DURATION_S, min(MAX_DURATION_S, float(duration_s or 8)))
@@ -847,8 +860,10 @@ def _strip_stray_continuity(out):
 
 def _normalise_timestamp(m):
     a, b, c = m.group(1), m.group(2), m.group(3)
-    if c is not None:                      # MM:SS.mmm or MM:SS:mmm
-        total = int(a) * 60 + int(b or 0) + int(c.ljust(3, "0")) / 1000.0
+    if c is not None and b is None:        # SS.mmm — minutes omitted ("At 04.000,")
+        total = int(a) + int(c.ljust(3, "0")) / 1000.0
+    elif c is not None:                    # MM:SS.mmm or MM:SS:mmm
+        total = int(a) * 60 + int(b) + int(c.ljust(3, "0")) / 1000.0
     elif b is not None and len(b) == 3:    # SS:mmm — minutes omitted
         total = int(a) + int(b) / 1000.0
     elif b is not None:                    # MM:SS
@@ -1012,6 +1027,11 @@ _SENTENCE_END = re.compile(r"[.!?]+[\"')\]]*(?=\s+[A-Z0-9\"'(<\[]|\s*$)")
 # word cap for the run-on that never ends a sentence -- the numbers the live
 # shape check grades (Task 11, 2026-10-22).
 _SECTION_BUDGET = ((_FIELD_ORDER[1], 4, 150), (_FIELD_ORDER[2], 3, 110))
+# One "sentence" longer than this is a runaway list that happens to end on a
+# full stop or a question mark (the 2026-11-08 Gemma/Qwen tests: Qwen 3.5 wrote
+# a soundscape of one sentence hundreds of words long). The doctrine's sound
+# sentences run 20-45 words, so a long, well-punctuated field stays whole.
+_RUN_ON = 60
 
 
 def _cap_sections(out):
@@ -1035,7 +1055,9 @@ def _cap_sections(out):
         end = min((i for i in (out.find(f, start) for f in _FIELD_ORDER) if i != -1), default=len(out))
         value = out[start:end].rstrip()
         ends = [m.end() for m in _SENTENCE_END.finditer(value)]
-        runaway = not ends or ends[-1] < len(value)
+        starts = [0] + ends[:-1]
+        runaway = not ends or ends[-1] < len(value) or any(
+            len(value[a:b].split()) > _RUN_ON for a, b in zip(starts, ends))
         cut = value
         if len(ends) >= sentences and value[ends[sentences - 1]:].strip():
             cut, ends = value[:ends[sentences - 1]], ends[:sentences]
@@ -1136,7 +1158,30 @@ def _restore_body_markers(body, one_shot=False):
     return re.sub(r"\[Shot \d+\]", lambda m: "[Shot %d]" % next(n), body)
 
 
-def finalize(text, mode="i2v", intent="", ref_counts=None, duration_s=None, **_ignored):
+# A later shot's marker with its stamp ("[Shot 2] At 00:05.000, "), then the
+# cut it opens ("the camera cuts to") or the first letter of its action.
+_LATER_SHOT = re.compile(r"\[Shot ([0-9]+)\][\s:*\u2014-]*(?:<scenetrans>\s*)?(?:At [0-9]{2}:[0-9]{2}\.[0-9]{3},\s*)?"
+                         r"(?:(the (?:camera|shot) (?:cuts|transitions|changes|switches) to)\b|([a-z]))?")
+
+
+def _keep_one_shot(out):
+    """Fold a one-shot task's later shots into the first (fl2v, l2v, keyframes).
+
+    The system prompt asks for ONE continuous shot, and the writer still cuts
+    now and then (Gemma 4 through Enhance, 2026-11-08: "[Shot 2] At 00:05.000,
+    the camera cuts to ..."). H3 renders a marked cut as a cut, which breaks the
+    keyframes. The later markers, their stamps and the cut they open go; the
+    action stays and runs on in the one shot. An unmarked cut in the prose is
+    left as written, as `_restore_shot_markers` leaves it.
+    """
+    def later(m):
+        if m.group(1) == "1":
+            return m.group(0)
+        return "The camera moves to" if m.group(2) else (m.group(3) or "").upper()
+    return _map_description(out, lambda text: _LATER_SHOT.sub(later, _SCENETRANS.sub("", text)))
+
+
+def finalize(text, mode="i2v", intent="", ref_counts=None, duration_s=None, single_shot=False, **_ignored):
     """Deterministic cleanup — never trust the model to have obeyed the contract.
 
     Mirrors why `brain.finalize` exists: the i2v anchor line is load-bearing and
@@ -1226,8 +1271,11 @@ def finalize(text, mode="i2v", intent="", ref_counts=None, duration_s=None, **_i
     out = _map_description(out, lambda body: _SECONDS_STAMP.sub(
         lambda m: "%s 00:%06.3f" % (m.group(1), float(m.group(2))), body))
     out = _TS.sub(_normalise_timestamp, out)
-    out = _restore_shot_markers(out, one_shot=tag in ("fl2va", "l2va") or bool(
-        tag == "ref2va" and isinstance(ref_counts, dict) and ref_counts.get("keyframes")))
+    # One shot: the frame-to-frame tasks, a later keyframe, or the form asking for it.
+    one_shot = tag in ("fl2va", "l2va") or bool(single_shot) or (tag == "ref2va" and _keyframes_fix_one_shot(ref_counts))
+    out = _restore_shot_markers(out, one_shot=one_shot)
+    if one_shot:
+        out = _keep_one_shot(out)
     # Strictly after the format repair: `_fit_timestamps` matches the canonical
     # shape that sub produces, and a well-formed stamp can still be nonsense.
     out = _fit_timestamps(out, duration_s)
@@ -2177,6 +2225,24 @@ def _self_check():
                 + "\n\nnon_diegetic_music: N/A")
     assert len(long_snd.split("overall_soundscape:")[1].split()) > 150
     assert finalize(long_snd, mode="t2v", duration_s=8) == long_snd
+    # ...but one sentence of 300 words is a runaway even when it ends on a full stop (2026-11-08).
+    run_on = ("integrated_multimodal_description: [Shot 1] She walks along the quay.\n\noverall_soundscape: "
+              + " ".join(["waves and gulls and wind and boats"] * 50) + ".\n\nnon_diegetic_music: N/A")
+    capped = finalize(run_on, mode="t2v", duration_s=8)
+    assert len(capped.split("overall_soundscape:")[1].split("non_diegetic_music:")[0].split()) <= 150, capped
+    assert capped.endswith("non_diegetic_music: N/A"), capped
+    # A one-shot task keeps one shot: the writer's extra cut folds into it (keyframes, 2026-11-08).
+    kf = {"images": 1, "image_roles": ["face"], "keyframes": [{"slot": "start", "at_s": 0}, {"slot": "end", "at_s": 8.04}]}
+    cut = ("integrated_multimodal_description: [Shot 1] She stands by the door and smiles. "
+           "[Shot 2] At 00:05.000, the camera cuts to her hands on the rail. <scenetrans> she grips it."
+           "\n\noverall_soundscape: Room tone.\n\nnon_diegetic_music: N/A")
+    one = finalize(cut, mode="ref2v", ref_counts=kf, duration_s=8)
+    assert "[Shot 2]" not in one and "cuts" not in one and "<scenetrans>" not in one, one
+    assert "smiles. The camera moves to her hands on the rail." in one and "[Shot 1] She stands" in one, one
+    for mode in ("fl2v", "l2v"):
+        assert "[Shot 2]" not in finalize(cut, mode=mode, duration_s=8), mode
+    # Without keyframes a reference render may still cut.
+    assert "[Shot 2] At 00:05.000" in finalize(cut, mode="ref2v", ref_counts={"images": 1, "image_roles": ["face"]}, duration_s=8)
 
     print("h3_brain OK — t2va %d chars, i2va %d chars, ref2va %d chars"
           % (len(t2va), len(i2va), len(ref2va)))

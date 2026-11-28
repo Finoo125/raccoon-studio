@@ -1,7 +1,7 @@
 import type { ComfyUIPrompt } from '@/types/comfyui'
 import type { VideoGenerationParams } from '@/types/video-workflow'
-import { minimaxH3Workflow, h3Profile, H3_REF2VA_CKPT } from '@/lib/workflows/minimax-h3'
-import { videoParams } from './helper-handoff'
+import { minimaxH3Workflow, h3Profile, H3_PRISM, H3_REF2VA_CKPT } from '@/lib/workflows/minimax-h3'
+import { SAVE_FOLDER, videoParams } from './helper-handoff'
 
 /** The model's full canvas: 736x1344 for the helper's 736x1344 pictures (owner's HELPER_BUDGET_MP=1.0, 2026-10-14). */
 export const HELPER_BUDGET_MP = 1
@@ -31,21 +31,34 @@ export const HELPER_FORM: Partial<VideoGenerationParams> = {
 } as Partial<VideoGenerationParams>
 
 const SEED_SPACE = 0xffffffffffff
+
+/** Saves the H3 clip into video/<folder>/<day>/ instead of video/MinimaxH3/<day>/, named after the shot when given. */
+export function saveInto(graph: ComfyUIPrompt, folder: string, name?: string): void {
+  for (const node of Object.values(graph) as { class_type: string; inputs: Record<string, unknown> }[]) {
+    if (node.class_type !== 'SaveVideo') continue
+    const prefix = String(node.inputs.filename_prefix).replace(/^video\/MinimaxH3\//, `video/${folder}/`)
+    node.inputs.filename_prefix = name ? prefix.replace(/MinimaxH3_$/, `${name}_`) : prefix
+  }
+}
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
 
 /** A helper payload (`{ v: 1, workflowId: 'minimax-h3', params }`) as a ComfyUI graph, its seed and the files it loads. */
-export function helperGraph(payload: unknown, randomSeed = () => Math.floor(Math.random() * SEED_SPACE)):
+export function helperGraph(payload: unknown, randomSeed = () => Math.floor(Math.random() * SEED_SPACE), prismCompact = false):
   { graph: ComfyUIPrompt; seed: number; files: { unet: string; loras: string[] } } | { error: string } {
   if (!isObj(payload) || payload.v !== 1 || payload.workflowId !== 'minimax-h3' || !isObj(payload.params)) return { error: 'Invalid helper payload' }
-  const prefill = videoParams(payload.params)
+  // The film's gallery folder (video helper's film brain): the take saves to video/<saveFolder>/<day>/ instead.
+  const { saveFolder, ...rest } = payload.params
+  if (saveFolder !== undefined && (typeof saveFolder !== 'string' || !SAVE_FOLDER.test(saveFolder))) return { error: 'Invalid saveFolder' }
+  const prefill = videoParams(rest)
   if (!prefill) return { error: 'Invalid helper payload' }
   // Resolved here rather than left to buildPrompt (which draws its own for seed < 0) so the route can report it.
-  const seed = typeof prefill.seed === 'number' ? prefill.seed : randomSeed()
-  const params = { ...minimaxH3Workflow.defaultParams, ...HELPER_FORM, ...prefill, seed, budgetMp: HELPER_BUDGET_MP } as VideoGenerationParams
+  const seed = typeof prefill.seed === 'number' && prefill.seed >= 0 ? prefill.seed : randomSeed()
+  const params = { ...minimaxH3Workflow.defaultParams, ...HELPER_FORM, ...prefill, seed, budgetMp: HELPER_BUDGET_MP, prismCompact } as VideoGenerationParams
   const graph = minimaxH3Workflow.buildPrompt(params)
+  if (saveFolder) saveInto(graph, saveFolder)
   const profile = h3Profile(params)
   // Helper payloads are always reference mode (videoParams refuses anything else), so 'base' loads the ref2va file.
-  const unet = profile?.ckpt ?? H3_REF2VA_CKPT
+  const unet = profile === H3_PRISM && prismCompact ? H3_PRISM.compactCkpt : profile?.ckpt ?? H3_REF2VA_CKPT
   const loras = [
     ...(profile && 'lora' in profile ? [profile.lora.name] : []),
     ...[params.lora1, params.lora2].filter((n): n is string => !!n),
@@ -53,24 +66,5 @@ export function helperGraph(payload: unknown, randomSeed = () => Math.floor(Math
   return { graph, seed, files: { unet, loras } }
 }
 
-export type HistoryEntry = {
-  status?: { completed?: boolean; status_str?: string; messages?: [string, Record<string, unknown>][] }
-  outputs?: Record<string, { images?: { filename: string; subfolder?: string; type?: string }[] }>
-}
-
-/** What /history says about one prompt, in the helper's words; `queued` = ComfyUI's queue still holds it. */
-export function renderStatus(entry: HistoryEntry | undefined, queued: boolean):
-  { status: 'queued' | 'running' | 'done' | 'error' | 'unknown'; files: string[]; error?: string } {
-  if (!entry) return { status: queued ? 'queued' : 'unknown', files: [] }
-  if (entry.status?.status_str === 'error') {
-    const msg = entry.status.messages?.find(([m]) => m === 'execution_error')?.[1]?.exception_message
-    return { status: 'error', files: [], error: typeof msg === 'string' ? msg : 'ComfyUI reported an error' }
-  }
-  if (!entry.status?.completed) return { status: 'running', files: [] }
-  // Core SaveVideo reports its mp4 under `images` (see output-media.ts); temp previews are not results.
-  // ComfyUI on Windows writes the subfolder with backslashes ("video\MinimaxH3\2026-10-16").
-  const files = Object.values(entry.outputs ?? {}).flatMap((o) => (o.images ?? [])
-    .filter((f) => !f.type || f.type === 'output')
-    .map((f) => [f.subfolder, f.filename].filter(Boolean).join('/').replace(/\\/g, '/')))
-  return { status: 'done', files }
-}
+// Generic ComfyUI history reading, shared with the film API (lib/comfyui/history-status.ts).
+export { renderStatus, type HistoryEntry } from '@/lib/comfyui/history-status'

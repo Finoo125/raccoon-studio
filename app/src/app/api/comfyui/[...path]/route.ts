@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { guard } from '@/lib/system/request-guard'
 import { getComfyUIBase } from '@/lib/comfyui/server-state'
+import { postPrompt } from '@/lib/comfyui/server-submit'
 import { isFeatureUnlocked } from '@/lib/addons/entitlement'
 import { videoWriterRefusal } from '@/lib/addons/video-writer-gate'
 import { log, type LogCategory } from '@/lib/logging/logger'
@@ -77,6 +78,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   }
 }
 
+function jsonObject(body: ArrayBuffer): Record<string, unknown> | null {
+  try {
+    const v = JSON.parse(new TextDecoder().decode(body)) as unknown
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
 async function forwardBodyMethod(
   req: NextRequest,
   method: 'POST' | 'PATCH',
@@ -89,8 +99,14 @@ async function forwardBodyMethod(
   const locked = await videoWriterRefusal(pathStr, body, isFeatureUnlocked)
   if (locked) return locked
   const started = Date.now()
+  // Every graph submission goes through the one server-side flush decision
+  // (server-submit.ts), shared with the film API and the helper route. A body
+  // that is not JSON goes up as-is, so ComfyUI words the error.
+  const graph = method === 'POST' && pathStr === 'prompt' ? jsonObject(body) : null
   try {
-    const res = await fetch(target, { method, headers: forwardHeaders(req), body })
+    const res = graph
+      ? await postPrompt(getComfyUIBase(), graph)
+      : await fetch(target, { method, headers: forwardHeaders(req), body })
     const contentType = res.headers.get('Content-Type') ?? 'application/json'
 
     // SSE (the video prompt enhance stream, /rvn/*): pipe the body through

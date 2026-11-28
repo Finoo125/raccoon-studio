@@ -2,10 +2,37 @@ import { describe, it, expect } from 'vitest'
 import { switchPresetParams } from './preset-switch'
 import { workflows } from '@/lib/workflows'
 import type { GenerationParams } from '@/types/workflow'
+import { QWEN21_SHEET_PROMPT } from '@/lib/workflows/qwen21'
 
 const wf = (id: string) => workflows.find((w) => w.id === id)!
 
 describe('switchPresetParams', () => {
+  // Review Focus 1 (part 3 plan): MOSS / Klein Edit offer no chips.
+  it('turns off an edit chip the next edit preset does not offer', () => {
+    const qwen = wf('qwen21-edit')
+    const bare = { ...qwen, id: 'x-edit', editTasks: [] }
+    const sheet = { ...qwen.defaultParams, prompt: QWEN21_SHEET_PROMPT, editChip: 'sheet' } as GenerationParams
+    expect(switchPresetParams(sheet, qwen, bare, undefined)).toMatchObject({ editChip: undefined, prompt: '' })
+    const typed = { ...sheet, prompt: 'make it blue' }
+    expect(switchPresetParams(typed, qwen, bare, undefined)).toMatchObject({ editChip: undefined, prompt: 'make it blue' })
+    expect(switchPresetParams(sheet, qwen, qwen, undefined).editChip).toBe('sheet')
+  })
+  // Review Focus 2: an edit model that does not offer the task falls back to Change something, words kept.
+  it('falls back to Change something on an edit model without the task', () => {
+    const qwen = wf('qwen21-edit'), moss = wf('moss-edit'), klein = wf('klein-edit')
+    const angle = { ...qwen.defaultParams, editTask: 'angle', prompt: 'low angle' } as GenerationParams
+    expect(switchPresetParams(angle, qwen, moss, undefined)).toMatchObject({ editTask: 'change', prompt: 'low angle' })
+    expect(switchPresetParams(angle, qwen, klein, undefined).editTask).toBe('angle')
+  })
+  // Final review #2: the chip follows the task across a switch, both ways.
+  it('gives the chip back on Qwen and takes it away elsewhere', () => {
+    const qwen = wf('qwen21-edit'), klein = wf('klein-edit')
+    const sheet = { ...klein.defaultParams, editTask: 'sheet', prompt: '' } as GenerationParams
+    expect(switchPresetParams(sheet, klein, qwen, undefined).editChip).toBe('sheet')
+    const head = { ...qwen.defaultParams, editTask: 'bfs', editChip: 'bfs', prompt: '' } as GenerationParams
+    expect(switchPresetParams(head, qwen, klein, undefined)).toMatchObject({ editTask: 'change', editChip: undefined })
+  })
+
   // Final review 2026-10-02: a gallery "Edit with Qwen" link used to skip the
   // session restore, so the form ran on Anima's defaults and the persist effect
   // overwrote the saved session — LoRAs, tiled VAE decode, job count all gone.
@@ -23,6 +50,15 @@ describe('switchPresetParams', () => {
     expect(p.prompt).toBe('a fox')
     // An Anima LoRA cannot load on Qwen: the Edit preset's own (none yet) comes back.
     expect(p.loras?.every((l) => !l.name)).toBe(true)
+  })
+
+  it('turns the detailer off on H3 Image and hands the next preset its own default back', () => {
+    const krea = wf('krea2-turbo')
+    const onH3 = switchPresetParams({ ...krea.defaultParams, prompt: 'a fox' } as GenerationParams, krea, wf('h3-image'), undefined)
+    expect(onH3.detailer).toBe(false)
+    expect(switchPresetParams(onH3, wf('h3-image'), krea, undefined).detailer).toBeUndefined()
+    // A user's own choice on a preset that has no default of its own still travels.
+    expect(switchPresetParams({ ...onH3, detailer: false }, krea, wf('z-image-turbo'), undefined).detailer).toBe(false)
   })
 
   it('keeps the LoRA stack between presets of one family', () => {

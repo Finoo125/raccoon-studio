@@ -1,12 +1,13 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { X, Download, Maximize2, ChevronLeft, ChevronRight, RotateCcw, Check, Pencil, Film, Loader2 } from 'lucide-react'
+import { X, Download, Maximize2, ChevronLeft, ChevronRight, RotateCcw, Check, Pencil, Film, Loader2, History, Wand2 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useStudioStore } from '@/lib/generation/studio-store'
-import { useRecentImagesStore } from '@/lib/generation/recent-store'
+import { useRecentImagesStore, recentFor } from '@/lib/generation/recent-store'
+import type { ImagePage } from '@/lib/workflows/preset-families'
 import { useSendToVideo } from '@/lib/generation/useSendToVideo'
 import SendToVideoDialog from './SendToVideoDialog'
 import { useDirectorStage } from '@/lib/director/director-stage'
@@ -14,19 +15,27 @@ import { useRouter } from 'next/navigation'
 import { workflows } from '@/lib/workflows'
 import type { GenerationParams } from '@/types/workflow'
 import { galleryMetadataToGenerationParams, resolveWorkflowFromMetadata } from '@/lib/gallery/reuse-settings'
+import { useQueueStore } from '@/lib/comfyui/queue'
+import { useEditHistory } from '@/lib/generation/edit-history'
+import { jobForOutput, stepLabel } from '@/lib/generation/edit-versions'
+import { uploadImageFromUrl } from '@/lib/generation/upload'
+import { editUploadName } from '@/lib/workflows/qwen21'
+import { editHref } from '@/lib/workflows/generate-link'
 
 /**
  * Centered modal that inspects a recent gallery image. Opened by the RecentRail
  * via `studio-store.inspectImageUrl`. Closing it has no effect on the Create-menu
  * form — only the explicit "Reuse settings" action loads metadata back in.
+ * Prev/Next walk the same pictures as the page's rail (recentFor).
  */
-export default function GenerateInspector() {
-  const images = useRecentImagesStore((s) => s.images)
+export default function GenerateInspector({ page = 'image' }: { page?: ImagePage } = {}) {
+  const images = recentFor(useRecentImagesStore((s) => s.images), page)
   const inspectImageUrl = useStudioStore((s) => s.inspectImageUrl)
   const setInspectImage = useStudioStore((s) => s.setInspectImage)
   const setPrefill = useStudioStore((s) => s.setPrefill)
   const [lightbox, setLightbox] = useState(false)
   const [sendVideoOpen, setSendVideoOpen] = useState(false)
+  const [continuing, setContinuing] = useState(false)
   const { sendToVideo, busy: videoBusy } = useSendToVideo()
   const director = useDirectorStage('image')
   const router = useRouter()
@@ -79,7 +88,32 @@ export default function GenerateInspector() {
     toast.success('Settings loaded — hit Generate')
   }
 
+  // Edit Image: a Recent edit (a version closed with Esc, one overtaken by another Generate) becomes the
+  // next History step — hung on the picture it was made from when the History still has it.
+  const handleContinue = async () => {
+    setContinuing(true)
+    try {
+      const file = await uploadImageFromUrl(image.url, editUploadName())
+      const job = jobForOutput(useQueueStore.getState().jobs, image.filename)
+      const jobParams = job?.generationParams as GenerationParams | undefined
+      // The job knows the task and the user's own words; the picture's metadata only the instruction it built.
+      useEditHistory.getState().continueWith(file, stepLabel(jobParams ?? { prompt: m.prompt ?? '' }), jobParams?.editFrom, jobParams?.editPad)
+      setInspectImage(null)
+      toast.success('Added to History')
+    } catch (e) {
+      toast.error(`Could not add it: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setContinuing(false)
+    }
+  }
+
+  // Edit Image with this picture as picture 1; Photo Editing is the supporter add-on (its page sends a locked
+  // user to Supporters).
   const handleEdit = () => {
+    setInspectImage(null)
+    router.push(editHref(image.url))
+  }
+  const handlePhotoEdit = () => {
     const params = new URLSearchParams({ subfolder: image.subfolder, filename: image.filename })
     setInspectImage(null)
     router.push(`/photo-editing?${params}`)
@@ -181,15 +215,26 @@ export default function GenerateInspector() {
                     setInspectImage(null)
                   }}
                 />
-                <Button variant="outline" className="h-11 flex-col gap-1 text-xs col-span-3" onClick={handleEdit}>
-                  <Pencil className="h-4 w-4" /> Edit image
-                </Button>
-                <Button variant="outline" className="h-11 flex-col gap-1 text-xs" onClick={handleDownload}>
-                  <Download className="h-4 w-4" /> Save image
-                </Button>
-                <Button variant="outline" className="h-11 flex-col gap-1 text-xs col-span-2" onClick={() => setLightbox(true)}>
-                  <Maximize2 className="h-4 w-4" /> Full size
-                </Button>
+                {page === 'edit' && (
+                  <Button variant="outline" className="h-11 text-sm font-semibold col-span-3" disabled={continuing} onClick={() => void handleContinue()}>
+                    {continuing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <History className="h-4 w-4 mr-2" />}
+                    Continue from this
+                  </Button>
+                )}
+                <div className="col-span-3 grid grid-cols-2 gap-2">
+                  <Button variant="outline" className="h-11 flex-col gap-1 text-xs" onClick={handleEdit}>
+                    <Wand2 className="h-4 w-4" /> Edit image
+                  </Button>
+                  <Button variant="outline" className="h-11 flex-col gap-1 text-xs" onClick={handlePhotoEdit}>
+                    <Pencil className="h-4 w-4" /> Photo editing
+                  </Button>
+                  <Button variant="outline" className="h-11 flex-col gap-1 text-xs" onClick={handleDownload}>
+                    <Download className="h-4 w-4" /> Save image
+                  </Button>
+                  <Button variant="outline" className="h-11 flex-col gap-1 text-xs" onClick={() => setLightbox(true)}>
+                    <Maximize2 className="h-4 w-4" /> Full size
+                  </Button>
+                </div>
               </div>
 
               <div className="px-4 py-4 space-y-3 text-sm">

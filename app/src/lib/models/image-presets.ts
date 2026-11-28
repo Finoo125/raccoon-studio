@@ -2,6 +2,10 @@
 
 import { KREA2_REFUSAL_LORA, KREA2_PROJECTOR_LORA } from '@/lib/workflows/krea2'
 import { QWEN21_BASE_UNET, QWEN21_TURBO_UNET, QWEN21_EXPERIMENTAL } from '@/lib/workflows/qwen21'
+import { MOSS_UNET, MOSS_TE, MOSS_VAE, MOSS_EDIT_LORA, MOSS_DMD_LORA } from '@/lib/workflows/moss'
+import { KLEIN_UNET, KLEIN_TE, KLEIN_VAE, KLEIN_UPSAMPLER } from '@/lib/workflows/flux3-klein'
+import { H3_IMAGE_UNET, H3_IMAGE_TE, H3_IMAGE_VAE, H3_IMAGE_PE } from '@/lib/workflows/h3-image'
+import { MINIMAX_H3_ASSETS } from './minimax-h3-assets'
 
 export interface ModelFile {
   name: string
@@ -139,6 +143,26 @@ const QWEN21_BASE_FILE: ModelFile = {
   sizeMb: 6921,
 }
 
+// MOSS-Image (Apache-2.0): Comfy-Org's low-VRAM set. The edit LoRA (chinoll's, rehosted by
+// Comfy-Org, no stated licence) rides along as an extra: MOSS Edit needs it, MOSS Image does not.
+const MOSS_HF = 'https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main'
+// MOSS Image and MOSS Turbo share these; the download de-dupes on disk.
+const MOSS_FILES: ModelFile[] = [
+  { name: MOSS_UNET, path: 'diffusion_models', url: `${MOSS_HF}/diffusion_models/${MOSS_UNET}`, sizeMb: 5410 },
+  { name: MOSS_TE, path: 'text_encoders', url: `${MOSS_HF}/text_encoders/${MOSS_TE}`, sizeMb: 7340 },
+  { name: MOSS_VAE, path: 'vae', url: `${MOSS_HF}/vae/${MOSS_VAE}`, sizeMb: 250 },
+]
+// FLUX 3 Klein (FLUX Kommunity License): BFL's repo is gated, so the files come from the ungated
+// ml-resources mirror — byte-identical to BFL's (spec part 3); the VAE from Comfy-Org's own copy.
+// The upsampler is required: decision run D2 (2026-11-14) found Klein's pictures generic without it.
+const KLEIN_HF = 'https://huggingface.co/ml-resources/flux-3-image-klein-comfy/resolve/main'
+// MiniMax H3 image (part 4). H3-Image shares the H3 video text encoder (same file, same URL as
+// the video catalog) and takes MOSS's encoder as its optional expander (same sha256). Pruna's P-H3
+// was built and dropped (owner, 2026-11-15). Never bundle H3-Image weights into a RunPod image
+// (its licence's Hosted Service clause).
+const H3_IMAGE_HF = 'https://huggingface.co/Comfy-Org/MiniMax-H3-Image/resolve/main'
+const H3_TE_URL = MINIMAX_H3_ASSETS.find((a) => a.name === H3_IMAGE_TE)!.url!
+
 export const IMAGE_PRESETS: PresetDefinition[] = [
   {
     id: 'anima',
@@ -166,38 +190,6 @@ export const IMAGE_PRESETS: PresetDefinition[] = [
         sizeMb: 4000,
       },
       ...ANIMA_SHARED_FILES,
-    ],
-  },
-  {
-    id: 'ernie-turbo',
-    name: 'Ernie Image Turbo',
-    description: 'Fast photorealistic generation',
-    files: [
-      {
-        name: 'ernie-image-turbo.safetensors',
-        path: 'diffusion_models',
-        url: 'https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/main/diffusion_models/ernie-image-turbo.safetensors',
-        sizeMb: 13000,
-      },
-      {
-        name: 'ministral-3-3b.safetensors',
-        path: 'text_encoders',
-        url: 'https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/main/text_encoders/ministral-3-3b.safetensors',
-        sizeMb: 6000,
-      },
-      {
-        name: 'ernie-image-prompt-enhancer.safetensors',
-        optional: true,
-        path: 'text_encoders',
-        url: 'https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/main/text_encoders/ernie-image-prompt-enhancer.safetensors',
-        sizeMb: 1500,
-      },
-      {
-        name: 'flux2-vae.safetensors',
-        path: 'vae',
-        url: 'https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/main/vae/flux2-vae.safetensors',
-        sizeMb: 335,
-      },
     ],
   },
   {
@@ -271,6 +263,46 @@ export const IMAGE_PRESETS: PresetDefinition[] = [
         url: 'https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/vae/ae.safetensors',
         sizeMb: 335,
       },
+    ],
+  },
+  {
+    id: 'moss',
+    name: 'MOSS Image',
+    description: 'Photos, anime and text in pictures on small graphics cards; MOSS Edit runs on it with its edit LoRA. Apache-2.0 (the edit LoRA has no stated licence).',
+    files: [
+      ...MOSS_FILES,
+      { name: MOSS_EDIT_LORA, optional: true, path: 'loras', url: `${MOSS_HF}/loras/${MOSS_EDIT_LORA}`, sizeMb: 297 },
+    ],
+  },
+  {
+    id: 'moss-turbo',
+    name: 'MOSS Turbo',
+    description: 'MOSS Image in 8 steps with the DMD speed LoRA (lodestones): much faster, slightly less fine detail. Apache-2.0.',
+    files: [
+      ...MOSS_FILES,
+      { name: MOSS_DMD_LORA, path: 'loras', url: 'https://huggingface.co/lodestones/MOSS-Image-SFT-8-steps-dmd/resolve/main/lora.safetensors', sizeMb: 1189 },
+    ],
+  },
+  {
+    id: 'klein',
+    name: 'FLUX 3 Klein',
+    description: 'Fast photos and edits on small graphics cards, from Black Forest Labs. FLUX Kommunity License: pictures may be used commercially under US$5M yearly revenue; no face swap on Klein pictures.',
+    files: [
+      { name: KLEIN_UNET, path: 'diffusion_models', url: `${KLEIN_HF}/diffusion_models/${KLEIN_UNET}`, sizeMb: 5828 },
+      { name: KLEIN_TE, path: 'text_encoders', url: `${KLEIN_HF}/text_encoders/${KLEIN_TE}`, sizeMb: 4859 },
+      { name: KLEIN_VAE, path: 'vae', url: 'https://huggingface.co/Comfy-Org/Flux-2-Klein-4B/resolve/main/split_files/vae/flux2-vae.safetensors', sizeMb: 336 },
+      { name: KLEIN_UPSAMPLER, path: 'text_encoders', url: `${KLEIN_HF}/text_encoders/${KLEIN_UPSAMPLER}`, sizeMb: 6724 },
+    ],
+  },
+  {
+    id: 'h3-image',
+    name: 'MiniMax H3 Image',
+    description: 'MiniMax-H3-Image: 8 or 16 MP stills and 4 MP edits that look like H3 video; uses the H3 video text encoder. MiniMax-H3-Image Community License: commercial use above US$1M yearly revenue, or as a hosted service, needs MiniMax\'s permission.',
+    files: [
+      { name: H3_IMAGE_UNET, path: 'diffusion_models', url: `${H3_IMAGE_HF}/diffusion_models/${H3_IMAGE_UNET}`, sizeMb: 20979 },
+      { name: H3_IMAGE_TE, path: 'text_encoders', url: H3_TE_URL, sizeMb: 15690 },
+      { name: H3_IMAGE_VAE, path: 'vae', url: `${H3_IMAGE_HF}/vae/${H3_IMAGE_VAE}`, sizeMb: 1169 },
+      { name: H3_IMAGE_PE, optional: true, path: 'text_encoders', url: `${H3_IMAGE_HF}/text_encoders/${H3_IMAGE_PE}`, sizeMb: 7344 },
     ],
   },
   {

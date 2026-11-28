@@ -111,7 +111,13 @@ const KEY_RULES: {
   // networks.lora_krea2). It MUST stay above the anima row: such a file also
   // carries `lora_unet_blocks_*`, which is sd-scripts' generic block naming
   // rather than an architecture marker, so anima would otherwise claim it.
-  { family: 'krea2', prefixes: ['diffusion_model.txtfusion.', 'transformer.text_fusion.', 'lora_unet_txtfusion_'] },
+  // A Krea2 LoRA without TextFusion keys (verified: krea2_breast_slider_v1) still names its
+  // blocks Krea2's way: attn.wq/wk/wv/wo/gate and mlp.up/down/gate.
+  {
+    family: 'krea2',
+    prefixes: ['diffusion_model.txtfusion.', 'transformer.text_fusion.', 'lora_unet_txtfusion_'],
+    pattern: /^diffusion_model\.blocks\.\d+\.(?:attn\.(?:wq|wk|wv|wo|gate)|mlp\.(?:up|down|gate))\./,
+  },
   // Qwen-Image, both generations, ABOVE ltx: the ltx row claims every
   // `diffusion_model.transformer_blocks.` key, which is how ComfyUI-format Qwen
   // LoRAs were filed as LTX until 2026-10-01. LTX names its attention
@@ -122,6 +128,11 @@ const KEY_RULES: {
   { family: 'qwenimage', pattern: QWEN_IMAGE_STEM },
   // verified: LTX2.3_DMD_reshaped_r256.safetensors
   { family: 'ltx', prefixes: ['diffusion_model.transformer_blocks.', 'diffusion_model.audio_'] },
+  // MOSS-Image ABOVE zimage, which claims every `diffusion_model.layers.` key: MOSS
+  // names its block `layers.N.proj.*`, Z-Image `layers.N.attention.*` / `feed_forward.*`.
+  // verified: moss_image_sft_4_steps_lora_v2 (Kijai) and lodestones' 8-step DMD
+  // (`diffusion_model.` keys), chinoll's edit LoRA (bare keys), 2026-11-14.
+  { family: 'moss', pattern: /^(?:diffusion_model\.)?layers\.\d+\.proj\./ },
   // verified: ZIT_muscgi_1.safetensors (dim 3840)
   { family: 'zimage', prefixes: ['diffusion_model.layers.'] },
   // verified: MysticXXX_MMH3-V2 (ComfyUI keys, MLP-only) and -V4 (sd-scripts
@@ -131,16 +142,20 @@ const KEY_RULES: {
   // row, or every Mystic download is filed as an Anima LoRA and offered on Anima
   // image renders, where it can only fail. `attn_qkv_proj` is the discriminator:
   // H3 fuses QKV, while Anima has adaLN modulation and separate wq/wk/wv.
-  // The `diffusion_model.blocks.` prefix additionally claims the Turbo and
-  // realism LoRAs this app already ships, which were unrecognised until now and
-  // therefore listed in every image picker.
+  // The ComfyUI spelling is matched on H3's own block layers (attn.qkv_proj/out_proj,
+  // mlp.fc1/fc2, adaln_proj), not on the bare `diffusion_model.blocks.` prefix: Krea2 and
+  // Anima use that prefix too, and it filed their ComfyUI-format LoRAs as H3 (2026-11-15).
   {
     family: 'h3',
-    prefixes: ['diffusion_model.blocks.'],
-    pattern: /^lora_unet_blocks_\d+_attn_qkv_proj\./,
+    pattern: /^(?:diffusion_model\.(?:token_refiner\.)?blocks\.\d+\.(?:attn\.(?:qkv_proj|out_proj)|mlp\.fc[12]|adaln_proj)\.|lora_unet_blocks_\d+_attn_qkv_proj\.)/,
   },
-  // verified: ANIMA_muscgi_2.safetensors (DiT adaLN blocks, dim 2048)
-  { family: 'anima', prefixes: ['lora_unet_blocks_'] },
+  // verified: ANIMA_muscgi_2.safetensors (DiT adaLN blocks, dim 2048); the ComfyUI spelling
+  // by its adaLN modulation (verified: Anima_colorfix_v1, anima-highres-aesthetic-boost).
+  { family: 'anima', prefixes: ['lora_unet_blocks_'], pattern: /^diffusion_model\.blocks\.\d+\.adaln_modulation_/ },
+  // FLUX 3 ABOVE flux: its LoRAs also carry `diffusion_model.single_blocks.`, which the
+  // flux row claims. The mode blocks are FLUX 3's own. verified: ausboss Klein Restore
+  // (ComfyUI keys), akhaliq Klein angles (diffusers keys), 2026-11-14.
+  { family: 'flux3', prefixes: ['diffusion_model.content_mode_blocks.', 'diffusion_model.txt_mode_blocks.', 'transformer.mode_blocks.', 'transformer.txt_mode_blocks.'] },
   { family: 'flux', prefixes: ['diffusion_model.double_blocks.', 'diffusion_model.single_blocks.', 'lora_unet_double_blocks_', 'lora_unet_single_blocks_'] },
   // ponytail: no Ernie LoRA on hand to fingerprint — Ernie is caught by the
   // metadata fallback below, or falls through to null (shown everywhere). Add a
@@ -182,10 +197,18 @@ const BASE_KEY_RULES: { family: LoraFamily; prefixes?: string[]; pattern?: RegEx
   { family: 'qwen21', prefixes: ['txt_in.text_norm.'] },
   // Qwen-Image 1.x keeps a separate text stream (`txt_mlp`, `img_mod`), which 2.1 dropped.
   { family: 'qwenimage', pattern: /^transformer_blocks\.\d+\.(?:img_mod|txt_mlp)\./ },
-  // verified: minimax_h3_fl2va_pruned_int8_convrot, 10Eros_Max beta4, beta5 + beta6
-  { family: 'h3', prefixes: ['audio_patch_proj.', 'adaln_t_table'] },
+  // verified: minimax_h3_fl2va_pruned_int8_convrot, 10Eros_Max beta4, beta5 + beta6, SparseRef15
+  { family: 'h3', prefixes: ['audio_patch_proj.'] },
+  // MiniMax-H3-Image is the same DiT without the audio stack, so it has no key of its own:
+  // H3's keys with no `audio_patch_proj.` (the row above) are the image model.
+  // verified: minimax_h3_image_pruned_int8_convrot, 2026-11-15
+  { family: 'h3image', prefixes: ['adaln_t_table'] },
   // verified: z_image_turbo_bf16, aria_zit_01_00001_
   { family: 'zimage', prefixes: ['cap_embedder.'] },
+  // verified: moss_image_sft_int8_convrot — the key ComfyUI's model_detection keys MOSS-Image on.
+  { family: 'moss', prefixes: ['shared_block_modulation.'] },
+  // verified: flux3-image-klein-int8-convrot — FLUX 3's content mode blocks (model_detection's key).
+  { family: 'flux3', prefixes: ['content_mode_blocks.'] },
   // verified: anima-base-v1.0 (`net.` wrapper) and anima-turbo-v1.0, which is a
   // ComfyUI re-save and has none — leaving bare `blocks.N.`, the naming Krea2 and
   // H3 also use. Both claim it above, so the discriminator is Anima's adaLN
@@ -206,7 +229,10 @@ const META_RULES: { family: LoraFamily; needles: string[] }[] = [
   { family: 'krea2', needles: ['krea2', 'krea-2'] },
   { family: 'ernie', needles: ['ernie'] },
   { family: 'ltx', needles: ['ltx'] },
+  // Before flux, whose needle is a prefix of this one (ausboss writes `flux3`).
+  { family: 'flux3', needles: ['flux3', 'flux-3', 'flux_3'] },
   { family: 'flux', needles: ['flux'] },
+  { family: 'moss', needles: ['moss'] },
   { family: 'sdxl', needles: ['sdxl', 'stable-diffusion-xl'] },
 ]
 
