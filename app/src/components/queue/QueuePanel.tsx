@@ -59,6 +59,9 @@ export default function QueuePanel({ open, onOpenChange }: { open: boolean; onOp
                   <p className="truncate text-xs font-medium">{job.workflowName}</p>
                   <p className="truncate text-xs text-muted-foreground">{line}</p>
                   <p className="mt-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">{job.status}</p>
+                  {job.status === 'error' && job.error && (
+                    <p className="mt-0.5 line-clamp-3 text-[11px] text-destructive" title={job.error}>{job.error}</p>
+                  )}
                 </div>
                 <div className="flex shrink-0 flex-col gap-1">
                   <Button

@@ -1863,29 +1863,33 @@ export const minimaxH3Workflow: VideoWorkflowDefinition = {
 
     // ── Continuation: freeze the previous clip's tail, then trim it back off ──
     //
-    //   LoadVideo -> GetVideoComponents -> RaccoonH3MaskedPrefix (our one node:
-    //   core carries per-stream H3 denoise masks, no stock node builds one)
+    //   VHS_LoadVideo -> RaccoonH3MaskedPrefix (our one node: core carries
+    //   per-stream H3 denoise masks, no stock node builds one)
     //
     // Placed before the RIFE splice on purpose: trimming first means RIFE
     // interpolates fewer frames, and the frame index stays in *source* frames
     // rather than multiplying with the output fps.
     if (params.continueFrom) {
-      const load = freshId()
-      wf[load] = {
-        class_type: 'LoadVideo',
-        _meta: { title: 'Previous clip' },
-        // ` [output]` makes core LoadVideo read from output/ rather than its
-        // own input/ listing — `folder_paths.annotated_filepath` honours it and
-        // ComfyUI does not reject the value for being absent from the node's
-        // combo options. Verified live, both validation and execution, so the
-        // previous clip never has to be copied or re-uploaded per link.
-        inputs: { file: `${params.continueFrom} [output]` },
-      }
+      // VHS rather than core LoadVideo, forced to 24 fps: a clip saved with
+      // Frame interpolation (RIFE) is 36 fps, and the prefix node counts frames at H3's 24.
+      // Read at 36 it took the tail 1.5x too late, past the end of the sound,
+      // and the audio VAE died on an empty slice ("Kernel size can't be greater
+      // than actual input size") on every Continue of an interpolated clip
+      // (patron report, 2.1, 2026-12-05). ` [output]` makes it read from
+      // output/ — the clip we want is one SaveVideo wrote.
       const split = freshId()
       wf[split] = {
-        class_type: 'GetVideoComponents',
-        _meta: { title: 'Previous clip frames + sound' },
-        inputs: { video: [load, 0] },
+        class_type: 'VHS_LoadVideo',
+        _meta: { title: 'Previous clip at 24 fps' },
+        inputs: {
+          video: `${params.continueFrom} [output]`,
+          force_rate: H3_FPS,
+          custom_width: 0,
+          custom_height: 0,
+          frame_load_cap: 0,
+          skip_first_frames: 0,
+          select_every_nth: 1,
+        },
       }
       /**
        * Size the render from the previous clip instead of from the form.
@@ -1948,7 +1952,7 @@ export const minimaxH3Workflow: VideoWorkflowDefinition = {
           vae: wf[DECODE_ID].inputs.vae,
           audio_vae: wf[AUDIO_ID].inputs.vae,
           video: [fit, 0],
-          audio: [split, 1],
+          audio: [split, 2],
           context_frames: H3_CONTEXT_FRAMES,
         },
       }

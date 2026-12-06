@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
+import { toast } from 'sonner'
 import { useQueueStore, isSeedHunt } from './queue'
 import { useConnectionStore } from './connection'
 import { ComfyUIWebSocket } from './websocket'
@@ -124,6 +125,8 @@ export function onComfyMessage(msg: WSMessage) {
     })
     const erroredJob = useQueueStore.getState().jobs.find((j) => j.id === job.id)
     if (erroredJob) persistHistory(toRecord(erroredJob))
+    // Said out loud: the queue's one-word "error" was all a patron saw of a failed Continue (2.1).
+    toast.error(`${job.workflowName} failed`, { id: job.id, description: msg.data.exception_message })
   }
 }
 

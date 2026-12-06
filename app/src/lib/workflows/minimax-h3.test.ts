@@ -1262,24 +1262,32 @@ describe('MiniMax H3 continuation', () => {
   })
 
   it('reads the previous clip out of the output dir, not input', () => {
-    // Without the annotation LoadVideo resolves against input/ and the render
+    // Without the annotation the loader resolves against input/ and the render
     // dies on a missing file — the clip we want is one SaveVideo wrote.
-    const load = nodeOf(build({ continueFrom: PREV }), 'LoadVideo')!
-    expect(load.inputs.file).toBe(`${PREV} [output]`)
+    const load = nodeOf(build({ continueFrom: PREV }), 'VHS_LoadVideo')!
+    expect(load.inputs.video).toBe(`${PREV} [output]`)
+  })
+
+  it('reads the previous clip at 24 fps, whatever it was saved at', () => {
+    // Patron report (2.1): a Frame interpolation clip is 36 fps; the prefix node counts its
+    // frames at 24, so it sliced the sound past its end and the audio VAE
+    // failed on every Continue. Whole clip, native size: the node takes the tail.
+    const load = nodeOf(build({ continueFrom: PREV }), 'VHS_LoadVideo')!
+    expect(load.inputs).toMatchObject({ force_rate: H3_FPS, frame_load_cap: 0, skip_first_frames: 0, custom_width: 0, custom_height: 0 })
   })
 
   it('freezes the previous clip into the latent the sampler starts from', () => {
     const wf = build({ continueFrom: PREV })
     const [prefixId, prefix] = allOf(wf, 'RaccoonH3MaskedPrefix')[0]
     const [condId] = allOf(wf, 'MiniMaxH3ImageToVideo')[0]
-    const [splitId] = allOf(wf, 'GetVideoComponents')[0]
+    const [splitId] = allOf(wf, 'VHS_LoadVideo')[0]
     const [fitId] = allOf(wf, 'ImageScaleToTotalPixels')[0]
     expect(prefix.inputs.latent).toEqual([condId, 1])
     // The whole clip, picture and sound: the node slices the tail itself, the
     // sound by time, so the two can never drift apart the way two trim nodes did.
     // The picture at this render's size (see the sizing test), the sound as is.
     expect(prefix.inputs.video).toEqual([fitId, 0])
-    expect(prefix.inputs.audio).toEqual([splitId, 1])
+    expect(prefix.inputs.audio).toEqual([splitId, 2]) // VHS_LoadVideo: IMAGE, frame_count, audio
     expect(prefix.inputs.context_frames).toBe(H3_CONTEXT_FRAMES)
     expect(nodeOf(wf, 'SamplerCustomAdvanced')!.inputs.latent_image).toEqual([prefixId, 0])
     // The conditioning is untouched — no keyframe pin any more.
@@ -1315,7 +1323,7 @@ describe('MiniMax H3 continuation', () => {
     expect(cond.inputs.width).toEqual([size[0], 0])
     expect(cond.inputs.height).toEqual([size[0], 1])
     // Read off the previous clip's own frames, so the two cannot disagree.
-    const split = Object.entries(wf).find(([, n]) => n.class_type === 'GetVideoComponents')!
+    const split = Object.entries(wf).find(([, n]) => n.class_type === 'VHS_LoadVideo')!
     const fit = allOf(wf, 'ImageScaleToTotalPixels')[0]
     expect(fit[1].inputs.image).toEqual([split[0], 0])
     expect(size[1].inputs.image).toEqual([fit[0], 0])
