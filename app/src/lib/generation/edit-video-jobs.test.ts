@@ -27,6 +27,12 @@ describe('editVideoJobs', () => {
     expect(job).toMatchObject({ editGroup: 'g', editFrom: 'c.mp4 [output]', editKind: 'style' })
   })
 
+  it("carries only its own words: the other tasks' stay in the form", () => {
+    const [job] = editVideoJobs({ ...p, editWords: { outfit: 'a jacket' } }, videoEditTaskById('weather'), 5, 'g')
+    expect(job.prompt).toBe('rain')
+    expect('editWords' in job).toBe(false)
+  })
+
   it('a swap job carries the faces and settings it ran with', () => {
     const s = { ...p, editVideoTask: 'swap-face', editSwapFaces: { clip: p.editSource!, faces: [{ reference: 'r.png', faceModel: 'a' }] }, editSwapKeep: { covered: true, turned: false }, editSwapTune: { fadeSeconds: 0.5 } } as VideoGenerationParams
     const [job] = editVideoJobs(s, videoEditTaskById('swap-face'), 1, 'g')

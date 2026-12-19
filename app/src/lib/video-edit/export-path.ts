@@ -3,7 +3,8 @@ import path from 'path'
 /** Where exports land, under ComfyUI's output folder; the Gallery scans `video/` and lists this folder by name. */
 export const EXPORT_FOLDER = 'video/VideoEditing/'
 
-const dateKey = (d: Date) =>
+/** The day's folder, `YYYY-MM-DD`, in local time. */
+export const dateKey = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
 /**

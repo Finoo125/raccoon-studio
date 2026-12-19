@@ -233,7 +233,7 @@ function kleinPreset(v: KleinVariant): WorkflowDefinition {
           vae: ['f3:vae', 0],
           positive,
           negative,
-          sampler: { ...refine, denoise: 0.25 },
+          sampler: { ...refine, denoise: 0.25, seed },
         })
       }
 

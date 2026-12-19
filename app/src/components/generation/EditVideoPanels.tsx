@@ -7,7 +7,7 @@ import { inputViewUrl } from '@/lib/generation/upload'
 import { useVideoForm } from './video-form-context'
 import { useVideoFaceSwap } from '@/lib/generation/useVideoFaceSwap'
 import { useDescribePicture, useDescriberAvailability } from '@/lib/generation/useDescribePicture'
-import { clearAutoDescription, pickDescriber, takeDescription } from '@/lib/video/describe'
+import { clearAutoDescription, describeSlots, pickDescriber, takeDescription } from '@/lib/video/describe'
 import { Input } from '@/components/ui/input'
 import PromptReview from './PromptReview'
 import { H3_REF_ROLES, h3EditPlan, h3EditPictures, h3EditKind, H3_EDIT_PICTURE_MAX, orderedRefImages } from '@/lib/workflows/minimax-h3'
@@ -407,9 +407,6 @@ export function EditPicturesRow() {
   // slot -> what is being described there, so a late answer for a replaced
   // picture (or a changed role or describer) is dropped, never written.
   const inflight = useRef(new Map<number, string>())
-  // slot -> the describe that failed there: not retried on every keystroke,
-  // only by "Describe again", a new picture, role or describer.
-  const failed = useRef(new Map<number, string>())
   // slot -> uploads so far: a re-upload under the SAME name is a new picture.
   const uploads = useRef(new Map<number, number>())
   const describeWith = params.editDescribeWith ?? ''
@@ -430,44 +427,41 @@ export function EditPicturesRow() {
     const rls = editPictureRoles ?? []
     const nts = editPictureNotes ?? []
     const isHead = head
-    const order = orderedRefImages(pics, rls)
-    // Swap head describes only the one face that renders; otherwise every picture.
-    const targets = isHead ? [(order.find((x) => x.role === 'character') ?? order[0])?.slot ?? 0] : pics.map((_, i) => i)
-    for (const i of targets) {
+    // The same slots Generate waits for (`editVideoBlockReason`).
+    for (const i of describeSlots(pics, rls, isHead)) {
       const file = pics[i]
       if (!file || nts[i] !== undefined) continue
       const role = isHead ? 'character' : rls[i] ?? null
       const key = `${file}#${uploads.current.get(i) ?? 0}|${role}|${describeWith}|${isHead}`
-      if (inflight.current.get(i) === key || failed.current.get(i) === key) continue
+      if (inflight.current.get(i) === key) continue
       inflight.current.set(i, key)
+      const answer = (text: string) => setParams((p) => {
+        const nowRole = isHead ? 'character' : p.editPictureRoles?.[i] ?? null
+        if (p.editPictures?.[i] !== file || nowRole !== role || p.editDescribeWith !== describeWith) return p
+        // Typed while it was describing: the user's words win.
+        if (p.editPictureNotes?.[i] !== undefined) return p
+        const next = [...(p.editPictureNotes ?? [])]
+        next[i] = text
+        return { ...p, editPictureNotes: next }
+      })
       describe(file, role, isHead, describeWith)
         .then((text) => {
           if (inflight.current.get(i) !== key) return
           inflight.current.delete(i)
           setDescribeErr((e) => ({ ...e, [i]: '' }))
-          setParams((p) => {
-            const nowRole = isHead ? 'character' : p.editPictureRoles?.[i] ?? null
-            if (p.editPictures?.[i] !== file || nowRole !== role || p.editDescribeWith !== describeWith) return p
-            // Typed while it was describing: the user's words win.
-            if (p.editPictureNotes?.[i] !== undefined) return p
-            const next = [...(p.editPictureNotes ?? [])]
-            next[i] = text
-            return { ...p, editPictureNotes: next }
-          })
+          answer(text)
         })
         .catch((err) => {
           if (inflight.current.get(i) !== key) return
           inflight.current.delete(i)
-          failed.current.set(i, key)
           setDescribeErr((e) => ({ ...e, [i]: err instanceof Error ? err.message : String(err) }))
+          // Answered, with nothing: not asked again until "Describe again", and Generate stops waiting.
+          answer('')
         })
     }
   }, [describeOn, describeWith, editPictures, editPictureRoles, editPictureNotes, head, describe, setParams])
   const setNote = (i: number, note: string | undefined) => {
-    if (note === undefined) {
-      inflight.current.delete(i)
-      failed.current.delete(i)
-    }
+    if (note === undefined) inflight.current.delete(i)
     setParams((p) => {
       const next = [...(p.editPictureNotes ?? [])]
       next[i] = note
@@ -504,7 +498,6 @@ export function EditPicturesRow() {
         value={describeOn ? describeWith : ''}
         onChange={(e) => {
           inflight.current.clear()
-          failed.current.clear()
           setDescribeErr({})
           // A new describer describes every picture again.
           setParams((p) => ({ ...p, editDescribeWith: e.target.value || undefined, editPictureNotes: undefined }))
@@ -605,6 +598,10 @@ export function EditPicturesRow() {
   )
 }
 
+// What the describer last wrote, so a replaced picture can drop it (`clearAutoDescription`). Outside the panel: another
+// task takes the panel away, and its kept words come back with a picture that may be a new one.
+const lastAuto: { current: { file: string; text: string } | null } = { current: null }
+
 /**
  * Swap person's words (spec 2026-11-30): the describer writes the person, head to toe, into the empty box when the
  * picture arrives; typed words always win and a stale answer is dropped (`takeDescription`). Without a describer the
@@ -656,8 +653,6 @@ export function SwapPersonWords() {
   }, [file, swapAvailable, facePending, detectPictureFace, setParams])
   // Each picture is described once; "Describe again" clears the mark.
   const tried = useRef(new Set<string>())
-  // What the describer last wrote, so a replaced picture can drop it (`clearAutoDescription`).
-  const lastAuto = useRef<{ file: string; text: string } | null>(null)
   useEffect(() => {
     setParams((p) => clearAutoDescription(p, lastAuto.current))
   }, [file, setParams])

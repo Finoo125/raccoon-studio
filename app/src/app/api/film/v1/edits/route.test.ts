@@ -18,11 +18,14 @@ type Graph = Record<string, { class_type: string; inputs: Record<string, unknown
 let dataDir: string
 let out: string
 let prompts: Graph[]
-function comfy(answer: () => Response = () => Response.json({ prompt_id: 'p', node_errors: {} }), swap = true) {
+function comfy(answer: () => Response = () => Response.json({ prompt_id: 'p', node_errors: {} }), swap: boolean | 'timeout' = true) {
   prompts = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/prompt')) { prompts.push(JSON.parse(String(init!.body)).prompt); return answer() }
-    if (url.endsWith('/object_info/RaccoonVideoFaceSwap')) return Response.json(swap ? { RaccoonVideoFaceSwap: {} } : {})
+    if (url.endsWith('/object_info/RaccoonVideoFaceSwap')) {
+      if (swap === 'timeout') throw new DOMException('timed out', 'TimeoutError')
+      return Response.json(swap ? { RaccoonVideoFaceSwap: {} } : {})
+    }
     return new Response('{}')
   }))
 }
@@ -75,6 +78,25 @@ describe('POST /api/film/v1/edits', () => {
     const plain = await (await edit(swap)).json()
     expect(plain.job.next).toMatchObject({ at: 1 })
     expect(plain.job.next.face).toBeUndefined()
+    // It renders, and the job says what is missing from it (B-13).
+    expect(job.warning).toBeUndefined()
+    expect(plain.job.warning).toBe('Rendered without the face swap: Raccoon’s face swap is not installed in ComfyUI')
+  })
+
+  it('Swap person is refused when ComfyUI does not say whether it has the face swap (B-13)', async () => {
+    comfy(undefined, 'timeout')
+    const res = await edit({ ...RUN, task: 'swap-person', words: 'woman, red hair', picture: 'film/p.png' })
+    expect(res.status).toBe(502)
+    expect((await res.json()).error).toMatch(/did not say whether it has the face swap/)
+    expect(prompts).toEqual([])
+    expect(ffmpeg).not.toHaveBeenCalled()
+  })
+
+  it('each job has a face crop of its own (B-05)', async () => {
+    comfy()
+    const swap = { ...RUN, task: 'swap-person', words: 'woman, red hair', picture: 'film/p.png' }
+    const ids = [(await (await edit(swap)).json()).job.id, (await (await edit(swap)).json()).job.id]
+    expect(prompts.map((g) => Object.values(g)[1].inputs.name_prefix)).toEqual(ids.map((id) => `film_edit_face_${id}`))
   })
 
   it('refuses a run that cannot render before anything is made', async () => {

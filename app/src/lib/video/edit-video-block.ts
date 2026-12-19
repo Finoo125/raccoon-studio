@@ -1,5 +1,7 @@
 import type { VideoGenerationParams } from '@/types/video-workflow'
-import { videoTaskClipProblem, videoTaskInputProblem, type VideoEditTask } from '@/lib/workflows/video-edit-tasks'
+import { usesViggle, videoTaskClipProblem, videoTaskInputProblem, type VideoEditTask } from '@/lib/workflows/video-edit-tasks'
+import { h3EditKind } from '@/lib/workflows/minimax-h3'
+import { describeSlots } from './describe'
 import { viggleCardProblem, viggleClipProblem } from '@/lib/workflows/h3-follow-frame'
 import { editBlockReason, editInstallReason } from './edit-source'
 
@@ -38,6 +40,23 @@ export function faceCheckPending(p: Pick<VideoGenerationParams, 'editPictures' |
   return !!file && p.editFaceChecked !== file && p.editFaceChecked !== faceCheckedNone(file)
 }
 
+/** The tasks whose panel is Advanced's pictures block (`EditPicturesRow`), the one place pictures are described. */
+export function hasPicturesRow(p: VideoGenerationParams, task: VideoEditTask): boolean {
+  return task.id === 'change' || task.id === 'swap-head' || (!!task.firstFrame && !usesViggle(p))
+}
+
+/** Describe pictures has not answered for every picture yet (a failed one answers ''): the render would go without it. */
+function describePending(p: VideoGenerationParams, task: VideoEditTask): boolean {
+  if (!p.editDescribeWith || !hasPicturesRow(p, task)) return false
+  const head = h3EditKind(p) === 'head'
+  // Typed words are the new head; its description is then not used.
+  if (head && p.prompt.trim()) return false
+  return describeSlots(p.editPictures, p.editPictureRoles, head).some((i) => p.editPictureNotes?.[i] === undefined)
+}
+
+/** Why a PRISM render cannot go yet (`prismPending`). */
+export const PRISM_PENDING = 'Still checking which PRISM file you have…'
+
 /** Why a marked render cannot go yet, or null; only for a task that offers Marked area. */
 function markReason(p: VideoGenerationParams, task: VideoEditTask, m: MarkState | undefined): string | null {
   if (p.editWhere !== 'area' || task.where === 'whole') return null
@@ -55,7 +74,7 @@ function markReason(p: VideoGenerationParams, task: VideoEditTask, m: MarkState 
 export function editVideoBlockReason(
   p: VideoGenerationParams,
   task: VideoEditTask,
-  s: { clipError?: string | null; cutFrames?: number | null; install: Parameters<typeof editInstallReason>[1]; mark?: MarkState; vramGb?: number | null },
+  s: { clipError?: string | null; cutFrames?: number | null; install: Parameters<typeof editInstallReason>[1]; mark?: MarkState; vramGb?: number | null; prismPending?: boolean },
 ): string | null {
   // A clip over 15.5 s is what Cut is for; every other task hears "cut a part first".
   const long = (p.editSourceFrames ?? 0) > 372
@@ -64,6 +83,7 @@ export function editVideoBlockReason(
   if (!task.tool) {
     const install = editInstallReason(p, s.install)
     if (install) return install
+    if (s.prismPending) return PRISM_PENDING
   }
   const fit = videoTaskClipProblem(task, { frames: p.editSourceFrames!, fps: p.editSourceFps, width: p.editSourceWidth!, height: p.editSourceHeight! })
   if (fit) return fit
@@ -76,6 +96,7 @@ export function editVideoBlockReason(
   if (!task.tool && offer !== true) return offer
   const mark = markReason(p, task, s.mark)
   if (mark) return mark
+  if (describePending(p, task)) return 'Describing the pictures…'
   const input = videoTaskInputProblem(task, p)
   if (input) return input
   if (task.id === 'swap-person' && faceCheckPending(p)) return 'Checking the picture for a face…'

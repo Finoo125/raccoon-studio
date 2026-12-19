@@ -4,7 +4,7 @@ import os from 'os'
 import { NextRequest } from 'next/server'
 import { spawnSync } from 'child_process'
 import fs from 'fs'
-import { cacheKey, envelopeFromPcm, peaksFor, peaksFromPcm, stripFor } from './media-cache'
+import { beatsFor, cacheKey, envelopeFor, envelopeFromPcm, peaksFor, peaksFromPcm, stripFor } from './media-cache'
 import { PROJECTS_DIR } from '@/lib/movies/projects'
 // The routes' unlock is the Photo Editing add-on (Media Editing, sold): no private switch opens it, so the guard is passed.
 vi.mock('@/lib/addons/guard', () => ({ assertEntitled: async () => null }))
@@ -46,12 +46,24 @@ describe('cacheKey', () => {
 })
 
 describe.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)('peaksFor', () => {
-  test('an empty decode is not cached', async () => {
+  test('a sound ffmpeg can not read is an error, never silence, and is not cached (B-14)', async () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'peaks-')), 'not-media.txt')
     fs.writeFileSync(file, 'no sound in here')
-    expect(await peaksFor(file, 10)).toEqual([])
+    await expect(peaksFor(file, 10)).rejects.toThrow()
+    await expect(envelopeFor(file)).rejects.toThrow()
+    await expect(beatsFor(file)).rejects.toThrow()
     expect(fs.existsSync(path.join(PROJECTS_DIR, '.cache', cacheKey(file, fs.statSync(file).mtimeMs, 'peaks', 10)))).toBe(false)
     fs.rmSync(path.dirname(file), { recursive: true, force: true })
+  })
+
+  test('a clip without sound is silent, not an error (B-14)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'peaks-'))
+    const mute = path.join(dir, 'mute.mp4')
+    expect(spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=s=64x64:d=0.5', '-pix_fmt', 'yuv420p', mute]).status).toBe(0)
+    expect(await peaksFor(mute, 10)).toEqual([])
+    expect(await envelopeFor(mute)).toEqual([])
+    expect(await beatsFor(mute)).toEqual([])
+    fs.rmSync(dir, { recursive: true, force: true })
   })
 
   test('a cached file cut short is made again, not read as broken JSON for good', async () => {
@@ -90,6 +102,20 @@ describe('media analysis routes', () => {
     const outside = encodeURIComponent('C:/Windows/win.ini')
     expect((await peaksRoute(new NextRequest(`http://x/api/movies/media/peaks?path=${outside}`))).status).toBe(403)
     expect((await stripRoute(new NextRequest(`http://x/api/movies/media/strip?path=${outside}`))).status).toBe(403)
+  })
+
+  test('a sound that can not be read is a 500 the browser does not keep (B-14)', async () => {
+    const dir = path.join(os.tmpdir(), 'video-edit-out')
+    fs.mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, 'broken.mp4')
+    fs.writeFileSync(file, 'not a clip')
+    for (const what of ['peaks', 'envelope', 'beats']) {
+      const res = await peaksRoute(new NextRequest(`http://x/api/movies/media/peaks?path=${encodeURIComponent(file)}&what=${what}`))
+      expect(res.status, what).toBe(500)
+      expect(res.headers.get('cache-control')).toBeNull()
+      expect((await res.json()).error).toBeTruthy()
+    }
+    fs.rmSync(file, { force: true })
   })
 
   test('a missing path is a 400', async () => {

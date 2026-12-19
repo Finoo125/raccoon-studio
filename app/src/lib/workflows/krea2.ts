@@ -374,6 +374,7 @@ function krea2Workflow(v: Krea2Variant): WorkflowDefinition {
             sampler_name: KREA2_REFINE_SAMPLER,
             scheduler: 'simple',
             denoise: 0.25,
+            seed,
           },
         })
       }

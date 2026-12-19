@@ -57,7 +57,9 @@ function Invoke-Start {
     Write-RsLog '[start] launcher stub outdated - regenerating'
     Write-StartComfyStub $startPs1
   }
-  Start-Process -FilePath (Join-Path $env:RACCOON_ROOT 'start-comfyui.bat') -WindowStyle Hidden
+  # Not start-comfyui.bat: it ends in `pause` (for the double-click case), and a hidden window nobody can press a key
+  # in stayed open after Stop and kept the install folder locked.
+  Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$startPs1`"" -WorkingDirectory $env:RACCOON_ROOT -WindowStyle Hidden
   Emit-Progress 2 3 'Starting web app'
   Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','npm','run','studio' -WorkingDirectory (Join-Path $env:RACCOON_ROOT 'app') -WindowStyle Hidden
   $n=0; while (-not (Test-Running) -and $n -lt 60) { Start-Sleep 1; $n++ }

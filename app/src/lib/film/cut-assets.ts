@@ -11,8 +11,8 @@ export type CutAssets = { assetOf: (file: string) => MovieAsset } | { missing: s
 
 /**
  * Every take of a cut request probed as a project asset (8 at a time), or the files that are not in ComfyUI's output
- * folder (a file the project has counts too: it may have left the gallery since). `have`: the project's assets; a file it
- * already has is not probed again (an update probes only new takes).
+ * folder. A file the project already has is reported too when it is gone: Film Studio answers the 409 by uploading its own
+ * copy, which `updateCut` puts under the same asset. `have`: the project's assets; a file it already has is not probed again.
  */
 export async function cutAssets(req: CutRequest, have: MovieAsset[] = []): Promise<CutAssets> {
   const known = new Map(have.map((a) => [a.path, a]))

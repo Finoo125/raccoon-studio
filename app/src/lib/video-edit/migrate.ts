@@ -1,9 +1,10 @@
 import {
   PROJECT_VERSION, SHAPE_SIZES,
-  type MovieClip, type MovieProject, type MovieTrack, type ProjectShape,
+  type MovieClip, type MovieProject, type MovieTrack, type ProjectShape, type TitleSpec,
 } from '@/types/movie'
 import { relayoutVideo } from './timeline'
 import { FPS } from './export-request'
+import { DEFAULT_TITLE, TITLE_FADE_SEC, TITLE_FONTS } from './title'
 
 const EPS = 0.001
 const clipEnd = (c: MovieClip) => c.startSec + (c.outSec - c.inSec)
@@ -53,11 +54,48 @@ function looksLikeProject(raw: unknown): raw is MovieProject {
     && (!c.frame?.crop || ['x', 'y', 'w', 'h'].every((k) => num(c.frame!.crop![k as 'x'])))))
 }
 
+const COLOR = /^#[0-9a-f]{6}$/i
+const PLACES = ['top-left', 'top', 'top-right', 'left', 'middle', 'right', 'bottom-left', 'bottom', 'bottom-right']
+
+/** A title whose fields are all what the drawing expects; one that is not takes a new title's (B-38). */
+function cleanTitle(raw: unknown): TitleSpec {
+  const t = (raw && typeof raw === 'object' ? raw : {}) as TitleSpec
+  const { at, box, ...rest } = t
+  return {
+    ...rest,
+    text: typeof t.text === 'string' ? t.text : DEFAULT_TITLE.text,
+    font: typeof t.font === 'string' && Object.hasOwn(TITLE_FONTS, t.font) ? t.font : DEFAULT_TITLE.font,
+    size: num(t.size) && t.size > 0 && t.size <= 100 ? t.size : DEFAULT_TITLE.size,
+    color: COLOR.test(String(t.color)) ? t.color : DEFAULT_TITLE.color,
+    edge: ['shadow', 'outline', 'none'].includes(t.edge) ? t.edge : DEFAULT_TITLE.edge,
+    place: PLACES.includes(t.place) ? t.place : DEFAULT_TITLE.place,
+    ...(at && num(at.x) && num(at.y) ? { at } : {}),
+    ...(box && COLOR.test(String(box.color)) && num(box.opacity) ? { box: { ...box, opacity: Math.min(1, Math.max(0, box.opacity)) } } : {}),
+  }
+}
+
+/**
+ * The project with clean titles: a bad one used to load, and then every export failed with a message about something
+ * else. Before `looksLikeProject`, which has the last word, so a title's bad fade is a default and not a refusal.
+ */
+function withCleanTitles(raw: unknown): unknown {
+  const p = raw as MovieProject | null
+  if (!p || !Array.isArray(p.tracks)) return raw
+  const fade = (v: unknown) => (v === undefined || (num(v) && (v as number) >= 0) ? v : TITLE_FADE_SEC) as number | undefined
+  const clean = (c: MovieClip): MovieClip => (!c || c.title === undefined ? c : {
+    ...c, title: cleanTitle(c.title),
+    ...(c.filmTitle ? { filmTitle: { ...c.filmTitle, title: cleanTitle(c.filmTitle.title) } } : {}),
+    ...('fadeInSec' in c ? { fadeInSec: fade(c.fadeInSec) } : {}), ...('fadeOutSec' in c ? { fadeOutSec: fade(c.fadeOutSec) } : {}),
+  })
+  return { ...p, tracks: p.tracks.map((t) => (t && Array.isArray(t.clips) ? { ...t, clips: t.clips.map(clean) } : t)) }
+}
+
 /**
  * Bring a saved project to the current document version. A v1 Movie Maker project had several free video tracks with
  * gaps; v2 has one gapless video track. Clips from the other video tracks move into the gaps they fit, or to the end.
  */
-export function migrateProject(input: unknown): { project: MovieProject; notices: string[] } {
+export function migrateProject(saved: unknown): { project: MovieProject; notices: string[] } {
+  const input = withCleanTitles(saved)
   if (!looksLikeProject(input)) throw new Error('Not a movie project')
   // Any other number (an old Director project, a hand edit) snaps to the nearest of the editor's rates: refusing it
   // would leave the project unopenable, and a number cannot inject anything.

@@ -14,6 +14,7 @@ import { useEditorKeyboard } from './useEditorKeyboard'
 import { useAutosave } from './useAutosave'
 import { RecorderProvider } from './useVoiceRecorder'
 import { Ducking } from './useDucking'
+import { FacePaths } from './useFacePaths'
 import { Derived } from './useDerived'
 import EditorHeader from './EditorHeader'
 import SaveProblem from './SaveProblem'
@@ -47,6 +48,7 @@ export default function VideoEditor({ project, notices = [], quick = false }: { 
           <div className="min-h-0 flex-1"><Shell notices={notices} /></div>
         </div>
         <Ducking />
+        <FacePaths />
         <Derived />
       </RecorderProvider>
     </EditorStoreProvider>

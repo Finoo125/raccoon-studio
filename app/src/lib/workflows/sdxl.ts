@@ -278,6 +278,7 @@ function makeSdxlWorkflow(config: SdxlConfig): WorkflowDefinition {
             sampler_name: config.sampler,
             scheduler: config.scheduler,
             denoise: 0.15,
+            seed: wf['3'].inputs.seed as number,
           },
         })
       }

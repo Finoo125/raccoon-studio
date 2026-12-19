@@ -14,7 +14,8 @@ import { intoFilmFolder, loaderFiles } from './graph'
 import { ensureFilmSocket, filmProgress, FILM_CLIENT_ID, setFilmPromptEnd } from './progress'
 import { readInstalled, COMFY_READ_TIMEOUT_MS } from './installed'
 import { filmImagePlan, isFilmOutput } from './image-request'
-import { buildWindow, FACE_CHECK_PREFIX, isClipFile, type FilmEditFollowUp } from './edits'
+import { buildWindow, faceCheckPrefix, isClipFile, unswapped, type FilmEditFollowUp } from './edits'
+import { isNoFaceError } from '@/lib/workflows/video-face-swap'
 import { clipPath } from '@/lib/video/clip-root'
 
 
@@ -42,6 +43,8 @@ export interface FilmJob {
    */
   files: string[]
   error?: string
+  /** The job renders, but without something that was asked for: what and why (Swap person without its face swap). */
+  warning?: string
   /** One step still to run once this one is done (expand to the film's shape; an edit's next window), as data: it survives a restart. */
   next?: FilmFollowUp
   /** Prompt ids of the steps already finished. */
@@ -108,11 +111,11 @@ interface NodeError {
 export async function submitFilmJob(
   kind: FilmJob['kind'], graph: ComfyUIPrompt, recipe: Record<string, unknown>, d: FilmDeps = filmDeps(), next?: FilmFollowUp,
   // An edit's first window is made in the job's folder before its graph is posted.
-  id: string = crypto.randomUUID(),
+  id: string = crypto.randomUUID(), warning?: string,
 ): Promise<{ job: FilmJob } | SubmitError> {
   const r = await postFilmGraph(graph, id, d)
   if ('error' in r) return r
-  const job: FilmJob = { id, kind, promptId: r.promptId, status: 'queued', recipe, createdAt: Date.now(), files: [], ...(next ? { next } : {}) }
+  const job: FilmJob = { id, kind, promptId: r.promptId, status: 'queued', recipe, createdAt: Date.now(), files: [], ...(warning ? { warning } : {}), ...(next ? { next } : {}) }
   addJob(job)
   return { job }
 }
@@ -309,11 +312,18 @@ setFilmPromptEnd((promptId) => {
 })
 
 /**
- * Swap person's face check failed or found no face: the edit renders anyway, unswapped, as Edit Video does. Not after
+ * Swap person's face check failed or found no face: the edit renders anyway, unswapped, as Edit Video does, and the
+ * job's `warning` says so. Not after
  * an interrupt (a Cancel in Raccoon's queue), which stops the job.
  */
 const faceAnswered = (job: FilmJob) =>
   job.status === 'error' && job.next?.task === 'edit' && !!job.next.face && !job.error?.startsWith('Interrupted')
+
+/** The face check's crop (the swap reads the person's own picture): only a leftover in ComfyUI's input. */
+function removeFaceCrop(jobId: string) {
+  const crop = clipPath('input', '', `${faceCheckPrefix(jobId)}_0.png`)
+  if (crop) fs.rmSync(crop, { force: true })
+}
 
 /**
  * An edit's next step under the same id: after the face check, the first window, with the face swap only if the
@@ -329,9 +339,10 @@ async function editStep(job: FilmJob, d: FilmDeps): Promise<FilmJob> {
     delete rest.error
     const { face, ...plain } = f
     step = { ...plain, params: { ...f.params, ...(job.status === 'done' ? { editFaceChecked: face } : {}) } }
-    // The check's crop of the face (the swap reads the person's own picture): only a leftover in ComfyUI's input.
-    const crop = clipPath('input', '', `${FACE_CHECK_PREFIX}_0.png`)
-    if (crop) fs.rmSync(crop, { force: true })
+    if (job.status !== 'done') {
+      rest.warning = unswapped(isNoFaceError(new Error(job.error)) ? 'no face was found in the picture of the person' : `the face check failed (${job.error})`)
+    }
+    removeFaceCrop(job.id)
   } else {
     // Window i's clip is the i-th: one missing would carry the wrong window and shift every later one.
     const clips = job.files.filter(isClipFile)
@@ -457,6 +468,7 @@ export async function deleteFilmJob(id: string, d: FilmDeps = filmDeps()): Promi
   if (!TERMINAL.has(job.status)) await cancelFilmJob(id, d)
   // job.id, not the caller's string: only an id this module minted reaches the disk.
   if (d.outputDir) fs.rmSync(path.join(d.outputDir, 'film', job.id), { recursive: true, force: true })
+  if (job.kind === 'edit') removeFaceCrop(job.id) // cancelled during its face check
   writeJson(FILE, readJobs().filter((j) => j.id !== job.id))
   return true
 }

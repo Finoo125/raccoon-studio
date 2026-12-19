@@ -348,6 +348,8 @@ export interface VideoGenerationParams {
    * that is the image form's, and the two param types are joined.
    */
   editVideoTask?: VideoEditTaskId
+  /** Edit Video's form only (`wordsForTask`): the words typed for the tasks not picked now. Never on a job. */
+  editWords?: Partial<Record<VideoEditTaskId, string>>
   /** Edit Video: how many versions one Generate press makes (1–4). Same name and type as Edit Image's. */
   versions?: number
   /** Edit Video, stamped per job: the Generate press it belongs to, and the clip it was made from. */

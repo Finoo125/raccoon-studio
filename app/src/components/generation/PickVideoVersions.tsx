@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { jobOutput, versionsSettled, type VersionGroup } from '@/lib/generation/edit-versions'
+import { jobOutput, versionColumns, versionsSettled, type VersionGroup } from '@/lib/generation/edit-versions'
 import type { GenerationJob } from '@/lib/comfyui/queue'
 import { domShortcut } from '@/lib/generation/canvas-keys'
 import { clipPlayUrl, clipSourceFromUrl } from '@/lib/video/edit-source'
+import type { VideoGenerationParams } from '@/types/video-workflow'
 
 const KEEP_ALL: Record<number, string> = { 2: 'Keep both', 3: 'Keep all three', 4: 'Keep all four' }
 
@@ -38,6 +39,9 @@ export default function PickVideoVersions({ group, compareUrl, tryingMore, onKee
   const n = group.jobs.length
   const done = group.jobs.filter((j) => j.status === 'done' && playUrl(j))
   const highlighted = group.jobs[Math.min(at, n - 1)]
+  // An edit keeps its clip's shape, so the cards have it from the start.
+  const made = group.jobs[0]?.generationParams as VideoGenerationParams | undefined
+  const aspect = made?.editSourceWidth && made.editSourceHeight ? made.editSourceWidth / made.editSourceHeight : 9 / 16
   const canKeep = (j: GenerationJob) => j.status === 'done' && !!playUrl(j)
 
   useEffect(() => {
@@ -88,56 +92,60 @@ export default function PickVideoVersions({ group, compareUrl, tryingMore, onKee
         </span>
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-4" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
+      <div className="grid min-h-0 flex-1 gap-4" style={{ gridTemplateColumns: `repeat(${versionColumns(n, aspect)}, minmax(0, 1fr))`, gridAutoRows: 'minmax(0, 1fr)' }}>
         {group.jobs.map((job, i) => {
           const isAt = job === highlighted
           const before = isAt && comparing && compareUrl
           const src = before ? compareUrl : playUrl(job)
           const pct = job.maxProgress > 0 ? Math.round((job.progress / job.maxProgress) * 100) : null
           return (
-            <div key={job.id} className="flex min-h-0 flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => setAt(i)}
-                aria-label={`Version ${i + 1}`}
-                aria-pressed={isAt}
-                className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl bg-card/60 ${isAt ? 'ring-[3px] ring-primary shadow-[0_0_0_6px_color-mix(in_oklch,var(--primary)_18%,transparent)]' : 'ring-1 ring-border hover:ring-primary/40'}`}
-              >
-                {src ? (
-                  <video
-                    // The clip, not the job: Before swaps the source without leaving a stale element in the clock.
-                    key={src}
-                    ref={(el) => {
-                      if (el && !before) tiles.current.set(job.id, el)
-                      else tiles.current.delete(job.id)
-                    }}
-                    src={src}
-                    muted
-                    loop
-                    autoPlay
-                    playsInline
-                    aria-label={before ? 'Before' : `Version ${i + 1}`}
-                    onTimeUpdate={lead}
-                    className="h-full w-full object-contain"
-                  />
-                ) : job.livePreview ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- live sampling preview
-                  <img src={job.livePreview} alt={`Version ${i + 1}, rendering`} className="h-full w-full object-contain" />
-                ) : job.status === 'error' || job.status === 'cancelled' ? (
-                  <span className="px-3 text-center text-xs text-destructive">{job.error ?? 'Cancelled'}</span>
-                ) : (
-                  <span className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
-                    <Loader2 className="h-5 w-5 animate-spin" />
-                    {pct !== null ? `${pct}%` : 'Waiting'}
-                  </span>
-                )}
-                <span className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-md text-xs font-extrabold ${isAt ? 'bg-primary text-primary-foreground' : 'bg-black/70 text-white'}`}>{i + 1}</span>
-                {before && <span className="absolute right-2 top-2 rounded-md bg-black/70 px-2 py-0.5 text-xs font-semibold text-white">Before</span>}
-              </button>
-              <Button variant={isAt ? 'default' : 'outline'} className="h-9 font-semibold" disabled={!canKeep(job)} onClick={() => onKeep([job.id], job.id)}>
-                {isAt && <Check className="h-4 w-4" />}
-                {isAt ? 'Keep this' : 'Keep'}
-              </Button>
+            // The card is as large as its cell allows in the clip's shape, with Keep (h-9 + gap-2) right under it.
+            <div key={job.id} className="flex min-h-0 items-center justify-center [container-type:size]">
+              <div className="flex flex-col gap-2" style={{ width: `min(100cqw, calc((100cqh - 2.75rem) * ${aspect}))` }}>
+                <button
+                  type="button"
+                  onClick={() => setAt(i)}
+                  aria-label={`Version ${i + 1}`}
+                  aria-pressed={isAt}
+                  style={{ aspectRatio: aspect }}
+                  className={`relative flex w-full items-center justify-center overflow-hidden rounded-xl bg-card/60 ${isAt ? 'ring-[3px] ring-primary shadow-[0_0_0_6px_color-mix(in_oklch,var(--primary)_18%,transparent)]' : 'ring-1 ring-border hover:ring-primary/40'}`}
+                >
+                  {src ? (
+                    <video
+                      // The clip, not the job: Before swaps the source without leaving a stale element in the clock.
+                      key={src}
+                      ref={(el) => {
+                        if (el && !before) tiles.current.set(job.id, el)
+                        else tiles.current.delete(job.id)
+                      }}
+                      src={src}
+                      muted
+                      loop
+                      autoPlay
+                      playsInline
+                      aria-label={before ? 'Before' : `Version ${i + 1}`}
+                      onTimeUpdate={lead}
+                      className="h-full w-full object-contain"
+                    />
+                  ) : job.livePreview ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- live sampling preview
+                    <img src={job.livePreview} alt={`Version ${i + 1}, rendering`} className="h-full w-full object-contain" />
+                  ) : job.status === 'error' || job.status === 'cancelled' ? (
+                    <span className="px-3 text-center text-xs text-destructive">{job.error ?? 'Cancelled'}</span>
+                  ) : (
+                    <span className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                      {pct !== null ? `${pct}%` : 'Waiting'}
+                    </span>
+                  )}
+                  <span className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-md text-xs font-extrabold ${isAt ? 'bg-primary text-primary-foreground' : 'bg-black/70 text-white'}`}>{i + 1}</span>
+                  {before && <span className="absolute right-2 top-2 rounded-md bg-black/70 px-2 py-0.5 text-xs font-semibold text-white">Before</span>}
+                </button>
+                <Button variant={isAt ? 'default' : 'outline'} className="h-9 font-semibold" disabled={!canKeep(job)} onClick={() => onKeep([job.id], job.id)}>
+                  {isAt && <Check className="h-4 w-4" />}
+                  {isAt ? 'Keep this' : 'Keep'}
+                </Button>
+              </div>
             </div>
           )
         })}

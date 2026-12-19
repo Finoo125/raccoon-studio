@@ -11,4 +11,9 @@ describe('faceGraph', () => {
     expect(by('SAM3_VideoTrack').inputs).toMatchObject({ detection_threshold: 0.5, max_objects: 1, detect_interval: 1 })
     expect(by('VHS_VideoCombine').inputs).toMatchObject({ format: 'video/ffv1-mkv', pix_fmt: 'gray', filename_prefix: 'video-editing-faces/x' })
   })
+
+  test('a part of a long file is read from where it starts, at fewer frames a second (B-55)', () => {
+    const g = faceGraph('C:/o/a.mp4', 'sam.safetensors', 'x', { w: 640, h: 360 }, { rate: 12, skip: 60, count: 240 })
+    expect(g['face:load'].inputs).toMatchObject({ force_rate: 12, skip_first_frames: 60, frame_load_cap: 240 })
+  })
 })

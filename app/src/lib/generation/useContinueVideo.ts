@@ -65,6 +65,21 @@ export function sourceParamsFor(
 export const continuesInReferenceMode = (source?: VideoGenerationParams): boolean =>
   source?.mode === 'ref2v' && h3RefCount(source) > 0
 
+const REF_TAG = '<(?:Picture|Video|Audio) \\d+>'
+
+/**
+ * The prompt of a continuation that carries no references: the writer's line declaring them goes, "the woman from
+ * <Picture 1>" becomes "the woman" (as the node's own `_CONT_TAG`), and a tag that was the subject "The person".
+ */
+export function withoutReferenceTags(prompt: string): string {
+  if (!new RegExp(REF_TAG).test(prompt)) return prompt
+  return prompt
+    .replace(/^(?:For the target video, (?:the attached references|at \d)|How the reference pictures align with the target video).*$/gm, '')
+    .replace(new RegExp(`(^|[.!?:\\]]\\s+)${REF_TAG}(?=\\s+[a-z]|'s)`, 'gm'), '$1The person')
+    .replace(new RegExp(`[ \\t]*(?:\\b(?:shown in|from|in|of|to)\\s+)?${REF_TAG}`, 'g'), '')
+    .trim()
+}
+
 /**
  * Set up the video form to continue an existing H3 clip.
  *

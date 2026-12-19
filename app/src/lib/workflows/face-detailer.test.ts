@@ -22,7 +22,7 @@ const refs = {
   vae: ['ckpt', 2] as [string, number],
   positive: ['pos', 0] as [string, number],
   negative: ['neg', 0] as [string, number],
-  sampler: { steps: 30, cfg: 4, sampler_name: 'er_sde', scheduler: 'simple', denoise: 0.4 },
+  sampler: { steps: 30, cfg: 4, sampler_name: 'er_sde', scheduler: 'simple', denoise: 0.4, seed: 42 },
 }
 
 describe('appendFaceDetailer', () => {
@@ -41,6 +41,12 @@ describe('appendFaceDetailer', () => {
     appendFaceDetailer(wf, refs)
     // The original source was ['decode', 0]; it should now be the FaceDetailer's image input.
     expect(wf['det:face'].inputs.image).toEqual(['decode', 0])
+  })
+
+  it('redraws the face on the picture\'s own seed (B-20: it was random, so a re-used seed gave another face)', () => {
+    const wf = makeWf()
+    appendFaceDetailer(wf, refs)
+    expect(wf['det:face'].inputs.seed).toBe(42)
   })
 
   it('repoints SaveImage to the FaceDetailer output', () => {

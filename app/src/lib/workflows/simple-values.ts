@@ -56,7 +56,7 @@ export const VIDEO_KEYS: Record<keyof VideoGenerationParams, Place> = {
   motionLora: 'reset', motionIcLora: 'reset', motionIcLoraStrength: 'reset',
   lora1: 'reset', lora1Strength: 'reset', lora2: 'reset', lora2Strength: 'reset',
   lora3: 'reset', lora3Strength: 'reset', lora4: 'reset', lora4Strength: 'reset',
-  editSource: 'reset', editKind: 'reset', editVideoTask: 'reset', versions: 'reset', editGroup: 'reset', editFrom: 'reset', editSourceWidth: 'reset', editSourceHeight: 'reset',
+  editSource: 'reset', editKind: 'reset', editVideoTask: 'reset', editWords: 'reset', versions: 'reset', editGroup: 'reset', editFrom: 'reset', editSourceWidth: 'reset', editSourceHeight: 'reset',
   editSourceFrames: 'reset', editSourceHasAudio: 'reset', editSourceFps: 'reset', editJoin: 'reset', editPictures: 'reset',
   editCarry: 'reset', editKeepFrames: 'reset',
   editPictureRoles: 'reset', editSwapFace: 'reset', editSwapFaces: 'reset', editSwapKeep: 'reset', editSwapTune: 'reset', editFaceChecked: 'reset', editFirstFrame: 'reset',
@@ -153,7 +153,7 @@ export function simpleVideoValues(p: VideoGenerationParams, opts: { motionReady:
     motionLora: opts.motionReady,
     motionIcLora: undefined, motionIcLoraStrength: undefined,
     // Edit and Director data: inert once mode is mapped, cleared so nothing reads a stale source
-    editSource: undefined, editKind: undefined, editVideoTask: undefined, versions: undefined, editGroup: undefined, editFrom: undefined, editSourceWidth: undefined, editSourceHeight: undefined,
+    editSource: undefined, editKind: undefined, editVideoTask: undefined, editWords: undefined, versions: undefined, editGroup: undefined, editFrom: undefined, editSourceWidth: undefined, editSourceHeight: undefined,
     editSourceFrames: undefined, editSourceHasAudio: undefined, editSourceFps: undefined, editJoin: undefined, editPictures: undefined,
     editPictureRoles: undefined, editSwapFace: undefined, editSwapFaces: undefined, editSwapKeep: undefined, editSwapTune: undefined, editFaceChecked: undefined, editFirstFrame: undefined,
     editDescribeWith: undefined, editPictureNotes: undefined, editFollow: undefined,

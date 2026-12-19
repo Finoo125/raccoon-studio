@@ -78,6 +78,12 @@ export function parentStep(h: EditHistory, step: EditStep): EditStep | undefined
   return step.parentId ? h.steps.find((s) => s.id === step.parentId) : undefined
 }
 
+/** "from 2" on a step made from any step but the one before it (an edit of an older step lands at the end); else null. */
+export function branchedFrom(h: EditHistory, i: number): string | null {
+  const parent = h.steps.findIndex((s) => s.id === h.steps[i].parentId)
+  return parent < 0 || parent === i - 1 ? null : `from ${parent === 0 ? h.steps[0].label : parent}`
+}
+
 export type PictureOneSync =
   | { kind: 'none' }
   | { kind: 'start'; file: string }

@@ -140,3 +140,39 @@ describe('file versions (long-film round, item 6)', () => {
     expect(migrateProject({ ...v1([{ kind: 'video', clips: [] }]), version: 1 }).project.version).toBe(2)
   })
 })
+
+describe('a title from a shared file (B-38)', () => {
+  const titled = (title: unknown, extra: Record<string, unknown> = {}) => ({
+    version: 2, id: 'p', name: 'P', createdAt: '', modifiedAt: '',
+    settings: { width: 1280, height: 720, fps: 24, shape: '16:9' }, assets: [asset('a')],
+    tracks: [
+      { id: 'v', kind: 'video', clips: [clip('A', 0, 4)] },
+      { id: 't', kind: 'text', clips: [{ ...clip('T', 0, 3), assetId: '', linkedTo: 'A', title, ...extra }] },
+    ],
+  })
+  const load = (title: unknown, extra?: Record<string, unknown>) => migrateProject(titled(title, extra)).project.tracks[1].clips[0]
+  const good = { text: 'Hi', font: 'mono', size: 12, color: '#00ff88', edge: 'none', place: 'top' }
+
+  test('a good title is not touched', () => {
+    const full = { ...good, at: { x: 0.1, y: 0.2 }, box: { color: '#000000', opacity: 0.5 } }
+    expect(load(full, { fadeInSec: 0.2, fadeOutSec: 0 })).toMatchObject({ title: full, fadeInSec: 0.2, fadeOutSec: 0 })
+  })
+
+  test('each field that is not one takes its default, the rest stays', () => {
+    const bad = { ...good, size: '9:fontfile=/x', color: 'red;}', edge: 'glow', place: 'nowhere', font: 'constructor', at: { x: '0', y: 1 }, box: { color: 1, opacity: 'x' } }
+    expect(load(bad, { fadeInSec: '1:st=0', fadeOutSec: -2 })).toMatchObject({
+      title: { text: 'Hi', font: 'display', size: 9, color: '#ffffff', edge: 'shadow', place: 'bottom-left' }, fadeInSec: 0.5, fadeOutSec: 0.5,
+    })
+    expect(load(bad).title).not.toHaveProperty('at')
+    expect(load(bad).title).not.toHaveProperty('box')
+    for (const size of [null, 0, -3, 1e9]) expect(load({ ...good, size }).title!.size).toBe(9)
+    expect(load('words').title).toMatchObject({ text: 'Title', size: 9 })
+    expect(load({ ...good, text: 5 }).title!.text).toBe('Title')
+  })
+
+  test("a sound's fade that is no number still refuses the file", () => {
+    const p = titled(good)
+    p.tracks[0].clips[0] = { ...p.tracks[0].clips[0], fadeInSec: '1' } as never
+    expect(() => migrateProject(p)).toThrow('Not a movie project')
+  })
+})

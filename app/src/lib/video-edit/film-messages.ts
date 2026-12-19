@@ -7,6 +7,7 @@ import { isEmbedded } from '@/lib/embed'
  */
 export type FilmEditorMessage = { film: 'done' } | { film: 'exported'; path: string; durationSec?: number } | { film: 'shot'; node: string; map: boolean }
 
+/** `'*'` reaches Film Studio only: the CSP `frame-ancestors` (next.config.ts) lets no other site frame Raccoon. */
 export function postToFilm(m: FilmEditorMessage): void {
   if (isEmbedded()) window.parent.postMessage(m, '*')
 }

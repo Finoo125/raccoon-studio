@@ -576,7 +576,9 @@ function Stop-OwnComfyUI {
     foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
     if ($procs.Count -gt 0) {
         Add-Log "[STOP] ComfyUI ($($procs.Count) process(es)) so its packages can be updated"
-        Write-Info 'Stopped the running ComfyUI so its packages can be updated - start it again afterwards.'
+        $stopped = 'ComfyUI was stopped so its packages can be updated - start it again afterwards'
+        Write-Info $stopped
+        Emit-Warn $stopped  # the launcher window shows only WARN lines
         Start-Sleep -Seconds 3
     }
 }

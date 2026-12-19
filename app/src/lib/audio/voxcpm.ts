@@ -73,9 +73,16 @@ export function cloneMode(l: VoiceLine): 'design' | 'controllable' | 'ultimate' 
   return l.transcript?.trim() && !deliveryWords(l) ? 'ultimate' : 'controllable'
 }
 
+/** Emojis with their joiners, skin tones and flags: VoxCPM2 voices them ("dawn resp."). Digits, # and * are not emojis here. */
+const EMOJI = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d\ufe0f\u20e3\u{E0020}-\u{E007F}]+/gu
+
+/** The line without its emojis and the gaps they leave. */
+export const speakable = (text: string): string =>
+  text.replace(EMOJI, '').replace(/[ \t]{2,}/g, ' ').replace(/ +([,.!?;:])/g, '$1').trim()
+
 /** The text VoxCPM2 receives. */
 export function spokenText(l: VoiceLine): string {
-  const text = l.text.trim()
+  const text = speakable(l.text)
   if (cloneMode(l) === 'ultimate') return text
   const lead = [cloneMode(l) === 'design' ? l.description?.trim() : '', deliveryWords(l)].filter(Boolean).join(', ')
   return lead ? `(${lead})${text}` : text

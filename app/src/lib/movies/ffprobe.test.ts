@@ -53,6 +53,21 @@ describe('probing a file once (part 6)', () => {
   })
 })
 
+describe('a probe that fails (B-47)', () => {
+  const failing = (stderr: string) => async () => { throw Object.assign(new Error(`Command failed: ffprobe -v error C:\\me\\input\\a.mp4\n${stderr}`), { stderr }) }
+
+  it("names a clip ComfyUI serves by its file name, not its URL", async () => {
+    const { probeMedia } = await import('./ffprobe')
+    const url = 'http://127.0.0.1:8188/view?filename=my+clip.mp4&subfolder=&type=input'
+    await expect(probeMedia(url, failing(`${url}: Invalid data found when processing input`))).rejects.toThrow(new Error('my clip.mp4 is not a video this studio can read'))
+  })
+
+  it("keeps another failure's reason, without the command line and the path", async () => {
+    const { probeMedia } = await import('./ffprobe')
+    await expect(probeMedia('C:/me/input/a.mp4', failing('C:/me/input/a.mp4: Permission denied\r\n'))).rejects.toThrow(new Error('a.mp4 could not be read: Permission denied'))
+  })
+})
+
 describe('a picture turned by its EXIF orientation (part 7)', () => {
   it("takes the first frame's rotation when the stream has none (ffmpeg puts EXIF orientation there)", () => {
     const p = parseProbe({ streams: [{ codec_type: 'video', width: 544, height: 800 }], frames: [{ side_data_list: [{ rotation: -90 }] }] })

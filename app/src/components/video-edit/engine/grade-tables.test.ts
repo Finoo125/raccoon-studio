@@ -107,6 +107,38 @@ describe('GradeTables', () => {
     expect(loadLut).toHaveBeenCalledTimes(1)
   })
 
+  test('a LUT that did not load is asked for again later, not on every draw, and its picture is marked until then (B-15)', async () => {
+    vi.useFakeTimers()
+    try {
+      const jobs: BakeJob[] = []
+      const lut = { size: 2, data: new Float32Array(24), min: [0, 0, 0] as [number, number, number], max: [1, 1, 1] as [number, number, number] }
+      let up = false
+      const loadLut = vi.fn(async () => { if (!up) throw new Error('Failed to fetch'); return lut })
+      const t = new GradeTables((job) => { jobs.push(job); return Promise.resolve(new Uint8Array(job.size ** 3 * 3)) }, () => {}, loadLut)
+      const g: PlanGrade = { ...small('l'), grade: { ...defaultGrade(), lut: { file: 'k.cube', name: 'k', strength: 0.4 } } }
+      await t.whenAvailable(g)
+      const without = t.table(g)
+      expect(without).toMatchObject({ exact: false })
+      for (let i = 0; i < 50; i++) { t.table(g); await vi.advanceTimersByTimeAsync(40) } // 2 s of playback
+      expect(loadLut).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(10_000)
+      t.table(g) // still down: asked once more, the table it has stays (nothing new to bake)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(loadLut).toHaveBeenCalledTimes(2)
+      expect(jobs).toHaveLength(1)
+      up = true
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(t.table(g)).toMatchObject({ exact: false }) // the stand-in keeps showing while the LUT loads
+      await vi.advanceTimersByTimeAsync(0)
+      expect(jobs.map((j) => j.lut)).toEqual([null, lut])
+      const withLut = t.table(g)
+      expect(withLut).toMatchObject({ exact: true })
+      expect(withLut!.key).not.toBe(without!.key) // the compositor uploads a table once per key
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   test('whenAvailable resolves once the stand-in is there', async () => {
     const c = controlled()
     const t = new GradeTables(c.bake, () => {})

@@ -365,7 +365,7 @@ class RaccoonVideoFaceSwap:
         # Resolve the slots BEFORE loading the swapper: every way this can be
         # misconfigured is knowable here, and a bad slot should not cost the user
         # a multi-second ONNX load first.
-        characters = self._characters(slots, model_path, cfg)
+        characters = self._characters(slots, model_path, cfg, min_score)
         session = swapper.get_session(model_path)
 
         total = int(image.shape[0])
@@ -411,7 +411,7 @@ class RaccoonVideoFaceSwap:
         print(f'[RaccoonSwapNodes] {report}')
         return {'ui': {'text': [report]}, 'result': (out,)}
 
-    def _characters(self, slots, model_path, cfg):
+    def _characters(self, slots, model_path, cfg, min_score=None):
         """Resolve the filled slots into `{slot, ref_embedding, embedding}`.
 
         A half-filled slot is an error, never a skip. Ignoring one renders a clip
@@ -431,7 +431,8 @@ class RaccoonVideoFaceSwap:
                     f'RaccoonVideoFaceSwap: slot {i} has a replacement face but no reference — '
                     'the reference is what says WHICH face in the video to replace, so it '
                     'cannot be inferred')
-            ref_faces = _analyser().get(_to_bgr(reference), with_embedding=True)
+            # The clip's own score: a weak face that Find offered must be found here too.
+            ref_faces = _analyser().get(_to_bgr(reference), with_embedding=True, min_score=min_score)
             if not ref_faces:
                 raise ValueError(f'RaccoonVideoFaceSwap: no face found in reference {i} — '
                                  'pick a frame where that character is clearly visible')

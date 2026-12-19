@@ -21,7 +21,7 @@ describe('planComponents', () => {
   it('lists gallery, sidecars, movie projects, data, face models and RefMods (no models) by default', () => {
     const c = planComponents(paths, { includeModels: false })
     expect(c.map((x) => x.id)).toEqual([
-      'gallery-images', 'gallery-video', 'gallery-movies',
+      'gallery-images', 'gallery-video', 'gallery-movies', 'gallery-audio',
       'gallery-sidecars', 'movie-projects', 'app-data', 'face-models', 'refmods',
     ])
   })
@@ -89,6 +89,11 @@ describe('planComponents', () => {
     expect(mp).toMatchObject({
       sourceDir: j('/app', 'projects', 'movies'), cwd: j('/app'), member: 'projects/movies', strip: 2, destDir: j('/app', 'projects', 'movies'),
     })
+  })
+
+  it('carries the spoken takes, so Earlier lines still play after a restore (B-54)', () => {
+    const c = planComponents(paths, { includeModels: false })
+    expect(c.find((x) => x.id === 'gallery-audio')).toMatchObject({ sourceDir: j('/data', 'output', 'audio'), member: 'audio', strip: 1 })
   })
 
   it("carries the voices' sound files from ComfyUI's input folder (B-51)", () => {

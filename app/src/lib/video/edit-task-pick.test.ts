@@ -9,7 +9,7 @@ const p = { mode: 'edit', prompt: '' } as VideoGenerationParams
 describe('withVideoEditTask', () => {
   // Part 3 (spec 2026-11-30): Swap person's words are a person's description and New sound's are sounds, so they
   // never carry into another task or arrive from one (found in the browser check: a description became the Sounds).
-  it('clears the words entering or leaving Swap person and New sound; other tasks keep them', () => {
+  it('no words go from one task into another', () => {
     const words = { ...p, prompt: 'make her jacket red', editVideoTask: 'change' } as VideoGenerationParams
     expect(withVideoEditTask(words, 'new-sound').prompt).toBe('')
     // Under Loosely the grid reads Change something, but a person description is still not an instruction (Plan 1 review).
@@ -17,8 +17,26 @@ describe('withVideoEditTask', () => {
     expect(withVideoEditTask(words, 'swap-person').prompt).toBe('')
     expect(withVideoEditTask({ ...words, editVideoTask: 'swap-person', prompt: 'woman, long hair' }, 'new-sound').prompt).toBe('')
     expect(withVideoEditTask({ ...words, editVideoTask: 'new-sound', prompt: 'rain' }, 'change').prompt).toBe('')
-    expect(withVideoEditTask(words, 'weather').prompt).toBe('make her jacket red')
+    expect(withVideoEditTask(words, 'weather').prompt).toBe('')
     expect(withVideoEditTask({ ...words, editVideoTask: 'new-sound', prompt: 'rain' }, 'new-sound').prompt).toBe('rain')
+  })
+  // B-28: Outfit showed Remove's "the man walking in the background" and rendered with it.
+  it('each task keeps its own words for when it is picked again', () => {
+    let f = { ...p, prompt: 'the man in the background', editVideoTask: 'remove' } as VideoGenerationParams
+    f = withVideoEditTask(f, 'outfit')
+    expect(f.prompt).toBe('')
+    f = withVideoEditTask({ ...f, prompt: 'a black leather jacket' }, 'cut')
+    expect(f.prompt).toBe('')
+    f = withVideoEditTask(f, 'remove')
+    expect(f.prompt).toBe('the man in the background')
+    f = withVideoEditTask({ ...f, prompt: '' }, 'outfit')
+    expect(f.prompt).toBe('a black leather jacket')
+    expect(withVideoEditTask(f, 'remove').prompt).toBe('') // emptied by the user: it stays empty
+  })
+  it('a job from before tasks keeps its words when the task it reads as is picked', () => {
+    const old = { ...p, editVideoTask: 'change', editKind: 'vfx', editFirstFrame: 'f.png', prompt: 'a red jacket' } as VideoGenerationParams
+    expect(withVideoEditTask(old, 'follow-frame').prompt).toBe('a red jacket')
+    expect(withVideoEditTask({ ...p, editKind: 'style', prompt: 'anime' }, 'restyle').prompt).toBe('anime')
   })
   it('names the task and the LoRA it renders with; a tool leaves the LoRA alone', () => {
     expect(withVideoEditTask({ ...p, editKind: 'head' }, 'weather')).toMatchObject({ editVideoTask: 'weather', editKind: 'vfx' })
@@ -70,8 +88,8 @@ describe('withVideoEditTask', () => {
     expect(withVideoEditTask(ff, 'change').editFirstFrame).toBeUndefined()
     expect(videoEditTaskOf(withVideoEditTask(ff, 'change'))).toBe('change')
     expect(withVideoEditTask(ff, 'follow-frame').editFirstFrame).toBe('f.png')
-    // The words are an instruction either way: they stay.
-    expect(withVideoEditTask(ff, 'change').prompt).toBe('a red jacket')
+    // Its words wait for it.
+    expect(withVideoEditTask(withVideoEditTask(ff, 'change'), 'follow-frame').prompt).toBe('a red jacket')
   })
 })
 

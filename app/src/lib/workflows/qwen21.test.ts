@@ -434,6 +434,14 @@ describe('qwen21 edit preset', () => {
     expect(wf['q:sampler'].inputs.latent_image).toEqual(['q:enc', 2])
   })
 
+  it("gives the edit picture 1's shape back (B-21: 1248x1824 came out 1248x1872)", () => {
+    const wf = edit.buildPrompt({ ...base, detailer: true, qwenReferences: pics })
+    expect(wf['q:shape'].inputs).toMatchObject({ width: ['q:shape:out', 0], height: ['q:shape:height', 1], crop: 'disabled' })
+    expect(wf['q:shape:ref'].inputs.image).toEqual(['q:ref:0', 0])
+    expect(wf['det:face'].inputs.image).toEqual(['q:shape', 0])
+    expect(qwen21TurboWorkflow.buildPrompt({ ...base, qwenReferences: pics })['q:shape']).toBeUndefined()
+  })
+
   it("the base candidate (M1's other leg, the BFS comparison's model) runs a 40-step KSampler on the edit path", () => {
     const wf = qwen21EditBaseCandidate.buildPrompt({ ...base, qwenReferences: pics })
     expect(wf['q:unet'].inputs.unet_name).toBe(QWEN21_BASE_UNET)

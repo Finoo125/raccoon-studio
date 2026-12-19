@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { editVideoPrefill, clipOutputPath, clipViewUrl, canContinue, continuationPrefill, sourceParamsFor } from './useContinueVideo'
+import { withoutReferenceTags, editVideoPrefill, clipOutputPath, clipViewUrl, canContinue, continuationPrefill, sourceParamsFor } from './useContinueVideo'
 import type { VideoGenerationParams } from '@/types/video-workflow'
 import type { GalleryImage } from '@/types/gallery'
 
@@ -189,5 +189,24 @@ describe('continuationPrefill from a reference-mode clip with no references', ()
   it('continues in t2v rather than land in a reference mode that refuses to Generate', () => {
     const source = { prompt: '', mode: 'ref2v', durationSeconds: 10, fps: 24, seed: 1, refImages: [undefined] } as VideoGenerationParams
     expect(continuationPrefill(clip(), 0, source).params.mode).toBe('t2v')
+  })
+})
+
+describe('withoutReferenceTags (B-22: a continuation without its references names none)', () => {
+  it('unpicks a tag to the words around it', () => {
+    expect(withoutReferenceTags('The woman from <Picture 1> walks to the bar in <Picture 2>, then sits.')).toBe('The woman walks to the bar, then sits.')
+    expect(withoutReferenceTags('She dances like the dancer shown in <Video 1> to <Audio 1>.')).toBe('She dances like the dancer.')
+  })
+  it('keeps a sentence its subject when the tag was the subject', () => {
+    expect(withoutReferenceTags('<Picture 1> walks to the bar. <Picture 1>\'s coat is red.\n[Shot 2] <Picture 1> sits.'))
+      .toBe('The person walks to the bar. The person\'s coat is red.\n[Shot 2] The person sits.')
+  })
+  it("drops the writer's line that declares the references", () => {
+    expect(withoutReferenceTags('For the target video, the attached references are used as follows: <Picture 1> is fully_preserved.\n\nintegrated_multimodal_description: [Shot 1] The woman from <Picture 1> waves.'))
+      .toBe('integrated_multimodal_description: [Shot 1] The woman waves.')
+    expect(withoutReferenceTags('For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\n[Shot 1] She waves.')).toBe('[Shot 1] She waves.')
+  })
+  it('leaves a prompt without tags exactly as it is', () => {
+    expect(withoutReferenceTags('  She waves.\n\nThen sits. ')).toBe('  She waves.\n\nThen sits. ')
   })
 })

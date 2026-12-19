@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { ffmpegBin } from '@/lib/movies/ffmpeg-bin'
+import { probeMedia } from '@/lib/movies/ffprobe'
 import { PROJECTS_DIR } from '@/lib/movies/projects'
 import { detectBeats } from './beats'
 import { stillInput } from './still-input'
@@ -48,7 +49,7 @@ function ffmpegOut(args: string[]): Promise<Buffer> {
   })
 }
 
-/** Read the cached result, or make it; a `make` that answers null (a failed decode) is not cached, so it is tried again. */
+/** Read the cached result, or make it; a `make` that answers null (no sound) is not cached. */
 const cacheFile = (filePath: string, kind: Kind, n: number) => path.join(CACHE_DIR, cacheKey(filePath, fs.statSync(filePath).mtimeMs, kind, n))
 
 async function cached<T extends Buffer | null>(filePath: string, kind: Kind, n: number, make: () => Promise<T>): Promise<T> {
@@ -78,21 +79,23 @@ async function cachedNumbers(filePath: string, kind: Kind, n: number, make: () =
 }
 
 /**
- * A sound's (or a clip's sound) peaks: mono at 8 kHz, one value per bucket. A file whose sound cannot be decoded (none,
- * or ffmpeg failed) gives no peaks, and that is not cached: a passing failure must not draw silence for good.
+ * A sound's (or a clip's sound) peaks: mono at 8 kHz, one value per bucket; none for a file without sound. Throws when
+ * the sound can not be read, as the envelope and the beats do.
  */
 export async function peaksFor(filePath: string, buckets: number): Promise<number[]> {
   return cachedNumbers(filePath, 'peaks', buckets, async () => {
-    const pcm = await ffmpegOut(['-i', filePath, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', '-']).catch(() => Buffer.alloc(0))
-    if (pcm.length < 2) return null
-    const samples = new Int16Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.length / 2))
-    return Buffer.from(JSON.stringify([...peaksFromPcm(samples, buckets)]))
+    const pcm = await pcmOf(filePath, 8000)
+    return pcm ? Buffer.from(JSON.stringify([...peaksFromPcm(pcm, buckets)])) : null
   })
 }
 
-/** A file's sound as mono 16-bit samples at `rate`; null when it has none or ffmpeg cannot read it. */
+/** A file's sound as mono 16-bit samples at `rate`; null when it has none. A sound ffmpeg can not read throws: it is not silence (B-14). */
 async function pcmOf(filePath: string, rate: number): Promise<Int16Array | null> {
-  const pcm = await ffmpegOut(['-i', filePath, '-vn', '-ac', '1', '-ar', String(rate), '-f', 's16le', '-']).catch(() => Buffer.alloc(0))
+  const pcm = await ffmpegOut(['-i', filePath, '-vn', '-ac', '1', '-ar', String(rate), '-f', 's16le', '-']).catch(async (err: unknown) => {
+    // ffmpeg fails the same way on a file without sound: ffprobe tells the two apart.
+    if (await probeMedia(filePath).then((p) => p.hasAudio, () => true)) throw err
+    return Buffer.alloc(0)
+  })
   if (pcm.length < 2) return null
   const copy = new Uint8Array(pcm.length - (pcm.length % 2))
   copy.set(pcm.subarray(0, copy.length))

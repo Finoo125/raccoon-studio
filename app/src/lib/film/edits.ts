@@ -25,8 +25,10 @@ export const EDIT_RUN_TASKS: VideoEditTaskId[] = [
 export const MAX_EDIT_SOURCES = 12
 /** The job's folder for the windows' sources: hidden, so a job read back from disk (`fromDisk`) never lists them. */
 export const WINDOWS_DIR = '.windows'
-/** Swap person's face check names its crop after this, in ComfyUI's input folder (the job's next step removes it). */
-export const FACE_CHECK_PREFIX = 'film_edit_face'
+/** Swap person's face check names its crop after this, in ComfyUI's input folder: one per job (its next step removes it). */
+export const faceCheckPrefix = (jobId: string) => `film_edit_face_${jobId}`
+/** A job's `warning` when Swap person renders without the face swap it ends with. */
+export const unswapped = (why: string) => `Rendered without the face swap: ${why}`
 
 export interface FilmEditRequest {
   /** Clips under ComfyUI's output (Raccoon's gallery or film/), in order, each continuing the one before. */

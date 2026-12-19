@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { toast } from 'sonner'
 import { fetchOnce } from '../fetch-once'
 
 /** Each file's beats (media seconds), fetched once per page (a failed fetch is asked again); kept for drags to read. */
@@ -22,7 +23,9 @@ export function useBeats(path: string | undefined, on: boolean): number[] | null
   useEffect(() => {
     if (!path || !on) return
     let live = true
-    void loadBeats(path).then((b) => { if (live) setBeats(b) }, () => {})
+    void loadBeats(path).then((b) => { if (live) setBeats(b) }, () => {
+      if (live) toast.error('The beats of this music could not be read', { id: 'beats' })
+    })
     return () => { live = false }
   }, [path, on])
   return on ? beats : null

@@ -14,6 +14,7 @@ import { galleryPath, openInVideoEditing, projectNameFor } from '@/components/vi
 import { useAddonLock } from '@/lib/addons/useAddonLock'
 import { VIDEO_EDITING_UNLOCK } from '@/lib/features/registry'
 import SendToVideoDialog from '@/components/generation/SendToVideoDialog'
+import GalleryVideo from './GalleryVideo'
 import FaceSwapDialog from '@/components/video/FaceSwapDialog'
 import { useGalleryStore } from '@/lib/gallery/store'
 import { useSendToVideo } from '@/lib/generation/useSendToVideo'
@@ -192,8 +193,10 @@ export default function GalleryInspector() {
             Clicking the image opens a full-size lightbox in front of the gallery. */}
         <div className="relative h-[45vh] shrink-0 bg-muted group">
           {isVideo ? (
-            <video
+            <GalleryVideo
               key={selected.id}
+              filename={selected.filename}
+              onOpenFolder={kiosk ? undefined : () => void handleOpenFolder()}
               src={selected.url}
               controls
               autoPlay

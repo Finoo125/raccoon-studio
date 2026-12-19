@@ -605,12 +605,43 @@ describe('an edit over a run, window by window', () => {
     const got = await getFilmJob(none.job.id, deps({ ...queue, '/history/p1': failed('p1', 'RaccoonDetectFaces: no face found in this frame') }))
     expect(got).toMatchObject({ status: 'queued', promptId: 'p2' })
     expect(got?.error).toBeUndefined()
+    // The job says so, to its end (B-13).
+    const said = { warning: 'Rendered without the face swap: no face was found in the picture of the person' }
+    expect(got).toMatchObject(said)
+    expect(await getFilmJob(none.job.id, deps({ ...queue, '/history/p2': done('p2', 'w1.mp4') }))).toMatchObject(said)
     expect(vi.mocked(buildWindow).mock.calls[0][1]).toEqual(step(0))
 
     vi.mocked(buildWindow).mockClear()
     const stopped = await started(face)
     expect(await getFilmJob(stopped.job.id, deps({ ...queue, '/history/p1': failed('p1', 'Interrupted') }))).toMatchObject({ status: 'error' })
     expect(buildWindow).not.toHaveBeenCalled()
+  })
+
+  it('Swap person: a face found says nothing; a failed check names its reason (B-13)', async () => {
+    const found = await started(step(0, { face: 'film/p.png' }))
+    expect((await getFilmJob(found.job.id, deps({ ...queue, '/history/p1': done('p1') })))?.warning).toBeUndefined()
+    const broken = await started(step(0, { face: 'film/p.png' }))
+    expect(await getFilmJob(broken.job.id, deps({ ...queue, '/history/p1': failed('p1', 'CUDA out of memory') })))
+      .toMatchObject({ status: 'queued', warning: 'Rendered without the face swap: the face check failed (CUDA out of memory)' })
+  })
+
+  it('Swap person: its own face crop goes after the check and with the job, another job’s stays (B-05)', async () => {
+    const comfy = fs.mkdtempSync(path.join(os.tmpdir(), 'film-comfy-'))
+    process.env.COMFYUI_DIR = comfy
+    try {
+      fs.mkdirSync(path.join(comfy, 'input'))
+      const crop = (id: string) => path.join(comfy, 'input', `film_edit_face_${id}_0.png`)
+      const a = (await started(step(0, { face: 'film/p.png' }))).job.id
+      const b = (await started(step(0, { face: 'film/p.png' }))).job.id
+      for (const id of [a, b]) fs.writeFileSync(crop(id), 'x')
+      await getFilmJob(a, deps({ ...queue, '/history/p1': done('p1') }))
+      expect([a, b].map((id) => fs.existsSync(crop(id)))).toEqual([false, true])
+      await deleteFilmJob(b, deps({ ...waiting('p1'), '/interrupt': () => new Response('') }))
+      expect(fs.existsSync(crop(b))).toBe(false)
+    } finally {
+      delete process.env.COMFYUI_DIR
+      fs.rmSync(comfy, { recursive: true, force: true })
+    }
   })
 
   it('a cancel between windows starts nothing: the job ends with the finished ones', async () => {

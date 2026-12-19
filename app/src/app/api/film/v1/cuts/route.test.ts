@@ -79,6 +79,19 @@ describe('PUT /api/film/v1/cuts/<id>', () => {
     expect(loadProject(project.id)!.project.modifiedAt).toBe(at)
   })
 
+  it.each([
+    ['a field set after the fades the cut set', { muted: true }],
+    ['a fade set to 0 on the sound page', { fadeInSec: 0 }],
+  ])('bringing in nothing new leaves a cut the patron worked on untouched too (B-08): %s', async (_what, patch) => {
+    const shots = [{ ...shot('A', 1), soundOut: 0.15 }, shot('B', 2)]
+    const { project } = await (await post(body(shots))).json()
+    const p = loadProject(project.id)!.project
+    saveProject({ ...p, tracks: p.tracks.map((t) => (t.kind === 'video' ? { ...t, clips: t.clips.map((c) => ({ ...c, ...patch })) } : t)) }, p.modifiedAt)
+    const before = loadProject(project.id)!.project
+    expect((await put(project.id, body(shots))).status).toBe(200)
+    expect(loadProject(project.id)!.project).toEqual(before)
+  })
+
   it('a save another tab makes while new takes are probed is kept', async () => {
     const { project } = await (await post(body([shot('A', 1)]))).json()
     duringProbe = () => {

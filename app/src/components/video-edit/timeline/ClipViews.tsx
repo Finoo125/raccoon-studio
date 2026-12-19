@@ -18,22 +18,16 @@ import { duckLabel } from '../sound/DuckingSection'
 import { useEditorStore } from '../editor-store'
 import { beatTimes } from '@/lib/video-edit/beats'
 import { useBeats } from './beats-cache'
+import { fetchOnce } from '../fetch-once'
 
-const peaksCache = new Map<string, Promise<number[]>>()
-/** A file's waveform from the server (`/api/movies/media/peaks`), fetched once per file and bucket count. */
+/** A file's waveform from the server, fetched once per file and bucket count (a failed fetch is asked again). */
 function usePeaks(path: string | undefined, buckets: number): number[] | null {
   const [peaks, setPeaks] = useState<number[] | null>(null)
   useEffect(() => {
     if (!path) return
-    const key = `${path}|${buckets}`
-    let p = peaksCache.get(key)
-    if (!p) {
-      p = fetch(`/api/movies/media/peaks?path=${encodeURIComponent(path)}&buckets=${buckets}`)
-        .then((r) => (r.ok ? r.json() : { peaks: [] })).then((d: { peaks: number[] }) => d.peaks).catch(() => [])
-      peaksCache.set(key, p)
-    }
     let live = true
-    void p.then((v) => { if (live) setPeaks(v) })
+    void fetchOnce(`/api/movies/media/peaks?path=${encodeURIComponent(path)}&buckets=${buckets}`, (d: { peaks: number[] }) => d.peaks)
+      .then((v) => { if (live) setPeaks(v) }, () => {})
     return () => { live = false }
   }, [path, buckets])
   return peaks

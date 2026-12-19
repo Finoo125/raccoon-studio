@@ -4,7 +4,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   STARTER_MODELS, NO_HARDWARE, H3_STOCK_CKPT, defaultPicks, downloadPlan, isInstalled, recommendedFor,
-  starterFor, versionFor, videoFilesFor, videoStarterFor, whyNot, removalPlan, versionOnDiskMb, prismCompactFor, downloadVersion,
+  starterFor, versionFor, videoFilesFor, videoStarterFor, whyNot, removalPlan, versionOnDiskMb, prismCompactFor, prismPending, downloadVersion,
 } from './starter'
 import type { Hardware } from '@/lib/hardware'
 import { H3_REF2VA_CKPT, H3_REALISM_LORA, H3_MATTE_LORA, H3_SPARSEREF, H3_PRISM } from '@/lib/workflows/minimax-h3'
@@ -113,6 +113,14 @@ describe('recommendations', () => {
     expect(videoFilesFor('minimax-h3', 'prism', undefined, true)[0]).toBe(H3_PRISM.compactCkpt)
     const w6 = versionFor(m('h3-prism'), card(16))!.files.filter((f) => !f.optional).map((f) => f.name)
     expect(isInstalled(m('h3-prism'), new Set(w6))).toBe(true)
+  })
+  it('which PRISM file is open until ComfyUI has answered, and the card too unless one file decides it (B-48)', () => {
+    expect(prismPending(undefined, false, false)).toBe(true)
+    expect(prismPending(undefined, false, true)).toBe(true)
+    expect(prismPending(1, true, false)).toBe(false)
+    expect(prismPending(2, true, false)).toBe(true)
+    expect(prismPending(2, true, true)).toBe(false)
+    expect(prismPending(undefined, true, true)).toBe(false) // ComfyUI could not be read: the submit says so
   })
   it('8 GB: nothing for photos, Anima for anime', () => {
     expect(recommendedFor('photo', card(8))).toBeNull()

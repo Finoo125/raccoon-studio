@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Pause, Play, Repeat, Volume2, VolumeX } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { beforeTime, cutFromHandles, needsResync } from '@/lib/generation/clip-compare'
+import { beforeTime, cutEnd, cutFromHandles, needsResync, nextCutEnd } from '@/lib/generation/clip-compare'
 import { domShortcut } from '@/lib/generation/canvas-keys'
 
 /** The longest part Cut keeps (362 frames at 24 fps) and the shortest it can (5 frames). */
@@ -91,9 +91,11 @@ export default function ClipPlayer({ src, beforeSrc, startInParent = 0, compare,
     }
     onCut({ startSec, endSec })
     const a = after.current
-    if (a) a.currentTime = edge === 'start' ? startSec : Math.max(startSec, endSec - 0.05)
+    if (a) a.currentTime = edge === 'start' ? startSec : Math.max(startSec, cutEnd(startSec, endSec) - 0.05)
   }
   const kept = cut ? cutFromHandles(cut.startSec, cut.endSec) : null
+  // Only certain lengths can be kept, so the End handle, the bar and the loop stand where the kept part ends.
+  const endSec = cut ? cutEnd(cut.startSec, cut.endSec) : 0
 
   // Space plays and pauses, but never while typing or on a focused button (domShortcut).
   useEffect(() => {
@@ -144,7 +146,7 @@ export default function ClipPlayer({ src, beforeSrc, startInParent = 0, compare,
             onTimeUpdate={(e) => {
               const v = e.currentTarget
               // While cutting, play only the part: what is heard and seen is what will be kept.
-              if (cut && !v.paused && (v.currentTime >= cut.endSec || v.currentTime < cut.startSec - 0.05)) v.currentTime = cut.startSec
+              if (cut && !v.paused && (v.currentTime >= endSec || v.currentTime < cut.startSec - 0.05)) v.currentTime = cut.startSec
               setTime(v.currentTime)
               follow()
             }}
@@ -220,7 +222,7 @@ export default function ClipPlayer({ src, beforeSrc, startInParent = 0, compare,
         <div className="flex w-full max-w-3xl shrink-0 flex-col gap-1.5 rounded-xl border border-primary/40 bg-card/90 px-3 py-2" role="group" aria-label="Part to keep">
           {/* The part, drawn on the clip's own length. */}
           <div className="relative h-1.5 rounded-full bg-muted">
-            <span className="absolute inset-y-0 rounded-full bg-primary" style={{ left: `${(cut.startSec / duration) * 100}%`, width: `${((cut.endSec - cut.startSec) / duration) * 100}%` }} />
+            <span className="absolute inset-y-0 rounded-full bg-primary" style={{ left: `${(cut.startSec / duration) * 100}%`, width: `${((endSec - cut.startSec) / duration) * 100}%` }} />
           </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span className="w-9 shrink-0 font-semibold text-foreground">Start</span>
@@ -229,8 +231,15 @@ export default function ClipPlayer({ src, beforeSrc, startInParent = 0, compare,
           </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span className="w-9 shrink-0 font-semibold text-foreground">End</span>
-            <input type="range" min={0} max={duration} step={1 / 24} value={cut.endSec} aria-label="End of the part to keep" onChange={(e) => moveCut('end', Number(e.target.value))} className="min-w-0 flex-1 accent-primary" />
-            <span className="w-12 shrink-0 text-right font-mono tabular-nums">{clock(cut.endSec)}</span>
+            <input type="range" min={0} max={duration} step={1 / 24} value={endSec} aria-label="End of the part to keep" onChange={(e) => moveCut('end', Number(e.target.value))}
+              onKeyDown={(e) => {
+                const step = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : null
+                if (!step) return
+                e.preventDefault()
+                moveCut('end', nextCutEnd(cut.startSec, cut.endSec, step))
+              }}
+              className="min-w-0 flex-1 accent-primary" />
+            <span className="w-12 shrink-0 text-right font-mono tabular-nums">{clock(endSec)}</span>
           </div>
           <p className="text-[11px] text-muted-foreground" role="status">
             {kept ? `Keeps ${(kept.frames / 24).toFixed(1)} s. An edit takes up to 15 s.` : 'This part is too short to keep.'}

@@ -10,7 +10,7 @@ import { clipPath } from '@/lib/video/clip-root'
 import { samCheckpoint } from '@/lib/workflows/edit-select'
 import { faceGraph } from '@/lib/workflows/video-edit-face'
 import { maskBoxes } from '@/lib/video-edit/face-mask'
-import { facePath } from '@/lib/video-edit/face-path'
+import { facePart, facePath, faceRate } from '@/lib/video-edit/face-path'
 import { VIDEO_EDITING_UNLOCK } from '@/lib/features/registry'
 
 const POLL_MS = 1000
@@ -31,7 +31,8 @@ async function takeBack(base: string, promptId: string): Promise<void> {
 
 /**
  * Video Editing's Follow the face (spec §4.6): SAM 3.1 finds and follows the face through a clip on ComfyUI, and the
- * answer is the smoothed path of its centre ({ path }, media time, fractions of the upright picture). Like Edit Video's
+ * answer is the smoothed path of its centre ({ path }, media time, fractions of the upright picture). Of a long file only
+ * the part in the film is read (`fromSec`, `toSec`; `facePart`), a long part at fewer frames a second. Like Edit Video's
  * Follow it, it posts straight to ComfyUI at the front of the queue (never `postPrompt`, which would flush its models),
  * and takes itself back past its time or once the browser has gone.
  */
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const denied = await assertEntitled(VIDEO_EDITING_UNLOCK)
   if (denied) return denied
   await params
-  const body = (await req.json().catch(() => null)) as { path?: unknown } | null
+  const body = (await req.json().catch(() => null)) as { path?: unknown; fromSec?: unknown; toSec?: unknown } | null
   const file = body?.path
   if (typeof file !== 'string' || file.length > 1024 || !isMovieMediaPath(file)) {
     return NextResponse.json({ error: 'Send { path } of a clip in a project or the output folder' }, { status: 400 })
@@ -56,7 +57,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!width || !height) return NextResponse.json({ error: 'This file has no picture to find a face in' }, { status: 400 })
     const scale = LONG_SIDE / Math.max(width, height)
     const size = { w: Math.round((width * scale) / 2) * 2, h: Math.round((height * scale) / 2) * 2 }
-    const graph = faceGraph(file, ckpt, `video-editing-faces/${randomUUID().slice(0, 12)}`, size)
+    const part = facePart(probe.durationSec, body?.fromSec, body?.toSec)
+    const whole = part.fromSec === 0 && part.toSec === probe.durationSec
+    const fps = probe.fps ?? 24
+    const rate = faceRate(part.toSec - part.fromSec, fps)
+    const skip = Math.floor(part.fromSec * rate)
+    const graph = faceGraph(file, ckpt, `video-editing-faces/${randomUUID().slice(0, 12)}`, size, {
+      rate: rate < fps ? rate : 0, skip, count: whole ? 0 : Math.ceil((part.toSec - part.fromSec) * rate),
+    })
     const res = await guardedPost(`${base}/prompt`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt: graph, client_id: 'raccoon-face', front: true }),
@@ -80,7 +88,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         const src = local && fs.existsSync(local)
           ? local
           : `${base}/view?${new URLSearchParams({ filename: saved.filename, subfolder: saved.subfolder ?? '', type: saved.type ?? 'output' })}`
-        const path = facePath(await maskBoxes(src, size.w, size.h), probe.fps ?? 24)
+        const path = facePath(await maskBoxes(src, size.w, size.h), rate).map((p) => ({ ...p, atSec: p.atSec + skip / rate }))
         if (local) fs.rmSync(local, { force: true })
         return path.length ? NextResponse.json({ path }) : NextResponse.json({ error: 'No face found in this clip' }, { status: 422 })
       }

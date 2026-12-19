@@ -3,6 +3,7 @@ import { guard } from '@/lib/system/request-guard'
 import fs from 'fs'
 import path from 'path'
 import { assertEntitled } from '@/lib/addons/guard'
+import { dateKey } from '@/lib/video-edit/export-path'
 import { injectPngTextChunks, parsePngTextChunks } from '@/lib/gallery/metadata'
 
 const OUTPUT_DIR = process.env.COMFYUI_OUTPUT_DIR ?? ''
@@ -102,8 +103,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ filename, subfolder })
   }
 
-  const name = nextCopyName(OUTPUT_DIR, subfolder, filename, ext, (p) => fs.existsSync(p))
-  const target = resolveWithinRoot(OUTPUT_DIR, subfolder, name)
+  // An upload has no folder of its own, and the Gallery never shows the output folder's root: its copy goes where
+  // Edit Image saves (B-46). A Gallery picture's copy stays beside it.
+  const folder = form.get('origin') === 'gallery' ? subfolder : `images/EDIT/${dateKey(new Date())}`
+  const name = nextCopyName(OUTPUT_DIR, folder, filename, ext, (p) => fs.existsSync(p))
+  const target = resolveWithinRoot(OUTPUT_DIR, folder, name)
   if (!target) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
@@ -113,5 +117,5 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 })
   }
-  return NextResponse.json({ filename: name, subfolder })
+  return NextResponse.json({ filename: name, subfolder: folder })
 }

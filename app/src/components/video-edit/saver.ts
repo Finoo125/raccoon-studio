@@ -22,7 +22,7 @@ const KEEPALIVE_MAX = 60_000
 /**
  * The editor's autosave (long-film round): a change is saved after a 2 s pause, one save at a time (edits made during a
  * save are saved next, newest only), a failed save is kept and retried with a growing pause, and a 409 (another tab
- * saved meanwhile) stops saving until the page is reloaded. Nothing is dropped: `pending` holds until the file has it.
+ * saved meanwhile) stops saving until the page is reloaded. `pending` holds until the file has it or it was refused for good.
  */
 export class Saver {
   private latest: EditorModel | null = null
@@ -35,8 +35,9 @@ export class Saver {
 
   constructor(private deps: SaverDeps) {}
 
-  /** A model not yet on disk: waiting, being saved, failed or refused. */
+  /** A model that still has to reach the disk: waiting, being saved or failed. One refused for good (409, 404) is not: no wait saves it. */
   get pending(): boolean {
+    if (this.state.conflict || (this.state.failed && this.state.gone)) return false
     return this.latest !== null || this.state.saving
   }
 

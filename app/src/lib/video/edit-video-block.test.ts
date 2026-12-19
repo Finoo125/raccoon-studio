@@ -64,6 +64,37 @@ describe('editVideoBlockReason', () => {
     expect(why({ ...person, editFaceChecked: faceCheckedNone('me.png') }, 'swap-person')).toBeNull()
   })
 
+  // B-30: a render sent meanwhile went without the descriptions.
+  describe('Describe pictures', () => {
+    const pics = { ...clip, editVideoTask: 'change', prompt: 'she wears the coat', editDescribeWith: 'builtin', editPictures: ['me.png', undefined, 'coat.png'], editPictureRoles: ['character', undefined, 'outfit'] } as VideoGenerationParams
+    const wait = 'Describing the pictures…'
+    it('Generate waits until every picture has its answer', () => {
+      expect(why(pics, 'change')).toBe(wait)
+      expect(why({ ...pics, editPictureNotes: ['a woman'] }, 'change')).toBe(wait)
+      expect(why({ ...pics, editPictureNotes: ['a woman', undefined, 'a coat'] }, 'change')).toBeNull()
+      // A failed description is an empty one: the render goes.
+      expect(why({ ...pics, editPictureNotes: ['', undefined, 'a coat'] }, 'change')).toBeNull()
+    })
+    it('waits only where pictures are described', () => {
+      expect(why({ ...pics, editDescribeWith: undefined }, 'change')).toBeNull()
+      expect(why({ ...pics, editPictures: undefined }, 'change')).toBeNull()
+      expect(why({ ...pics, editVideoTask: 'outfit' }, 'outfit')).toBeNull()
+      expect(why({ ...pics, editVideoTask: 'upscale' }, 'upscale')).toBeNull()
+    })
+    it('Swap head waits for its one face, unless the face is typed', () => {
+      const head = { ...pics, editVideoTask: 'swap-head', editKind: 'head', prompt: '' } as VideoGenerationParams
+      expect(why(head, 'swap-head')).toBe(wait)
+      expect(why({ ...head, editPictureNotes: ['woman, fifties'] }, 'swap-head')).toBeNull()
+      expect(why({ ...head, prompt: 'woman, fifties' }, 'swap-head')).toBeNull()
+    })
+  })
+
+  // B-48: the small PRISM file was asked for on a PC that has the full one.
+  it('a PRISM render waits until its file is known; a tool does not', () => {
+    expect(why(clip, 'weather', { prismPending: true })).toBe('Still checking which PRISM file you have…')
+    expect(why(clip, 'upscale', { prismPending: true })).toBeNull()
+  })
+
   it('says what the task still needs, and why a version does not offer it', () => {
     expect(why({ ...clip, prompt: '' }, 'weather')).toBe('Say what to change first.')
     expect(why({ ...clip, editSourceFps: 30 }, 'smoother')).toBe('Needs a 24 fps clip. Cut makes one.')

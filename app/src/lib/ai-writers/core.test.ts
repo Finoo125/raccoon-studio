@@ -98,6 +98,13 @@ describe('pickWriter', () => {
     expect(pickWriter('', small, avoid)?.id).toBe('ollama:qwen3.5:4b')
     expect(belowTier('s')).toEqual([])
   })
+  it("takes a measured model before an unknown one that is only first in the alphabet (B-24)", () => {
+    const model = (name: string) => ({ id: `ollama:${name}`, name, sizeGb: 1, tags: [] })
+    const list = (...names: string[]) => writerOptions({ ...empty, ollama: { state: 'running', version: '0.31.1', canStart: true, models: names.map(model) } })
+    expect(pickWriter('', list('WeirdCompound:24b', 'qwen3.5:27b', 'qwen3.5:9b'))?.id).toBe('ollama:qwen3.5:27b')
+    expect(pickWriter('', list('WeirdCompound:24b', 'other:7b'))?.id).toBe('ollama:WeirdCompound:24b')
+    expect(pickWriter('ollama:WeirdCompound:24b', list('WeirdCompound:24b', 'qwen3.5:27b'))?.id).toBe('ollama:WeirdCompound:24b')
+  })
 })
 
 describe('setupOffers', () => {

@@ -4,6 +4,7 @@ import Image from 'next/image'
 import { useEffect } from 'react'
 import { X } from 'lucide-react'
 import { useGalleryStore } from '@/lib/gallery/store'
+import GalleryVideo from './GalleryVideo'
 
 export default function CompareOverlay({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const { images, selectedIds } = useGalleryStore()
@@ -48,7 +49,7 @@ export default function CompareOverlay({ open, onOpenChange }: { open: boolean; 
             <div key={i.id} className="flex flex-col gap-2">
               <div className="relative aspect-square overflow-hidden rounded-lg bg-black">
                 {i.media === 'video'
-                  ? <video src={i.url} controls className="h-full w-full object-contain" />
+                  ? <GalleryVideo filename={i.filename} src={i.url} controls className="h-full w-full object-contain" />
                   : <Image src={i.url} alt={i.filename} fill unoptimized className="object-contain" />}
               </div>
               <div className="space-y-1.5 rounded-lg bg-white/5 p-3 text-xs text-white/90">

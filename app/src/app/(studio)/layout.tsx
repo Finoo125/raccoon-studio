@@ -107,7 +107,8 @@ export default function StudioLayout({ children }: { children: React.ReactNode }
             className="shrink-0 object-contain animate-ember w-9 h-9"
             priority
           />
-          <span className="font-heading font-semibold italic uppercase text-lg hidden sm:block tracking-tight leading-none">
+          {/* The name only where the menu fits beside it: at 1280 px it cut the last button, Settings, in half. */}
+          <span className="font-heading font-semibold italic uppercase text-lg hidden min-[1440px]:block tracking-tight leading-none">
             Raccoon{' '}
             <span className="text-primary">Studio</span>
           </span>

@@ -405,7 +405,7 @@ export function createEditorActions(api: EditorStore) {
       const a = c && get().editorModel.assets.find((x) => x.id === c.assetId)
       if (!c?.frame?.followFace || !a) return null
       const res = await fetch(`/api/movies/${get().editorModel.projectId}/face`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: a.path }),
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: a.path, fromSec: c.inSec, toSec: c.outSec }),
       }).catch(() => null)
       const body = (await res?.json().catch(() => null)) as { path?: FacePoint[]; error?: string; missing?: 'sam' } | null
       const now = clipOf(clipId)
@@ -419,7 +419,8 @@ export function createEditorActions(api: EditorStore) {
       // Without SAM 3.1 the clip keeps waiting for its face (a centred fill meanwhile): once it is downloaded, findFace
       // finds it. Any other failure takes Follow the face off.
       if (body?.missing === 'sam') return { error: body.error ?? 'Follow the face needs SAM 3.1', missing: 'sam' }
-      commitDerived({ tracks: withFollow(undefined) })
+      // Looked for again (the clip was trimmed past its path): the path it had stays.
+      if (!now.frame.followFace.path) commitDerived({ tracks: withFollow(undefined) })
       return { error: body?.error ?? 'Finding the face failed' }
     },
 

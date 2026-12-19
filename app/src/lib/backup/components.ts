@@ -10,7 +10,7 @@ import path from 'path'
  */
 
 export interface BackupPaths {
-  /** COMFYUI_OUTPUT_DIR — holds images/, video/, movies/. */
+  /** COMFYUI_OUTPUT_DIR — holds images/, video/, movies/, audio/. */
   outputDir: string
   /** COMFYUI_MODELS_DIR. */
   modelsDir: string
@@ -70,6 +70,8 @@ export function planComponents(paths: BackupPaths, opts: { includeModels: boolea
     oneDeep('gallery-images', 'Gallery images', path.join(paths.outputDir, 'images')),
     oneDeep('gallery-video', 'Gallery videos', path.join(paths.outputDir, 'video')),
     oneDeep('gallery-movies', 'Gallery movies', path.join(paths.outputDir, 'movies')),
+    // Generate Audio's spoken takes (Earlier lines).
+    oneDeep('gallery-audio', 'Spoken takes', path.join(paths.outputDir, 'audio')),
     oneDeep('gallery-sidecars', 'Favorites & tags', paths.sidecarDir),
     // Movie projects deliberately use a two-segment member (`projects/movies`) so
     // they never collide with the gallery `movies` member above.

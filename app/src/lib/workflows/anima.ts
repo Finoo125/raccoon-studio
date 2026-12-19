@@ -181,7 +181,7 @@ function animaFamily(v: AnimaVariant): WorkflowDefinition {
           vae: ['60:15', 0],
           positive: ['60:11', 0],
           negative: ['60:12', 0],
-          sampler: { steps: v.detailerSteps, cfg: v.cfg, sampler_name: v.sampler, scheduler: 'simple', denoise: 0.15 },
+          sampler: { steps: v.detailerSteps, cfg: v.cfg, sampler_name: v.sampler, scheduler: 'simple', denoise: 0.15, seed: Number(wf['60:19'].inputs.seed) },
         })
       }
 

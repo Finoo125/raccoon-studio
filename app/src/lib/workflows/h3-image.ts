@@ -185,7 +185,7 @@ function h3ImagePreset(v: H3ImageVariant): WorkflowDefinition {
           vae: ['h:vae', 0],
           positive: ['h:cond', 0],
           negative: ['h:neg', 0],
-          sampler: { steps: 6, cfg: 1, ...H3_REFINE, denoise: 0.25 },
+          sampler: { steps: 6, cfg: 1, ...H3_REFINE, denoise: 0.25, seed },
           // No [CONCAT] text: tokens added after MiniMaxH3ImageConditioning carry no
           // minimax_token_tags, and the model raises IndexError (decision run D4).
           wildcard: '',

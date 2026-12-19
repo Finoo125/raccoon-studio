@@ -7,6 +7,7 @@ const READ_W = 160
 
 /** The face box of every frame of a grey mask clip (a file path or a URL ffmpeg can read). Server only. */
 export function maskBoxes(src: string, width: number, height: number): Promise<(Box | null)[]> {
+  if (!(width > 0 && height > 0)) return Promise.reject(new Error(`The mask clip has no size (${width}×${height})`))
   const w = READ_W, h = Math.max(2, Math.round((READ_W * height) / width / 2) * 2)
   return new Promise((resolve, reject) => {
     execFile(ffmpegBin(), ['-v', 'error', '-i', src, '-vf', `scale=${w}:${h}:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'],

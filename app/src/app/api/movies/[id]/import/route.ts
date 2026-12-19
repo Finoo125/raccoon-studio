@@ -4,7 +4,7 @@ import fs from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { assetsDir, insideFolder, loadProject } from '@/lib/movies/projects'
-import { buildAsset, kindOf } from '@/lib/movies/media-asset'
+import { buildAsset, cutOffNotice, kindOf } from '@/lib/movies/media-asset'
 import { assertEntitled } from '@/lib/addons/guard'
 import { ffmpegBin } from '@/lib/movies/ffmpeg-bin'
 import { execFile } from 'child_process'
@@ -56,10 +56,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     try {
       const asset = await buildAsset(dest, recorded ? 'recorded' : 'imported')
-      return NextResponse.json({ asset }, { status: 201 })
+      return NextResponse.json({ asset, notice: asset ? await cutOffNotice(asset, file.name) : undefined }, { status: 201 })
     } catch (e) {
       fs.rmSync(dest, { force: true })
-      return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 })
+      // The file as the user knows it, not the name it was stored under.
+      return NextResponse.json({ error: (e instanceof Error ? e.message : String(e)).replace(path.basename(dest), file.name) }, { status: 500 })
     }
   }
 
@@ -75,7 +76,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const asset = await buildAsset(filePath, 'gallery')
     if (!asset) return NextResponse.json({ error: 'Unsupported file type' }, { status: 415 })
-    return NextResponse.json({ asset }, { status: 201 })
+    return NextResponse.json({ asset, notice: await cutOffNotice(asset, asset.filename) }, { status: 201 })
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 })
   }

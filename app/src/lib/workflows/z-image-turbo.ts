@@ -175,7 +175,7 @@ export const zImageTurboWorkflow: WorkflowDefinition = {
         vae: ['57:29', 0],
         positive: ['57:27', 0],
         negative: ['57:33', 0],
-        sampler: { steps: NATIVE.steps, cfg: NATIVE.cfg, sampler_name: NATIVE.sampler, scheduler: NATIVE.scheduler, denoise: 0.25 },
+        sampler: { steps: NATIVE.steps, cfg: NATIVE.cfg, sampler_name: NATIVE.sampler, scheduler: NATIVE.scheduler, denoise: 0.25, seed: Number(wf['57:3'].inputs.seed) },
       })
     }
 

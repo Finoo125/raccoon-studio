@@ -20,7 +20,7 @@ import type { H3CheckpointId, H3KeyframeSlot, VideoGenerationParams } from '@/ty
 import { inputViewUrl } from '@/lib/generation/upload'
 import { downscaleFileToB64 } from '@/lib/generation/image-b64'
 import { useHardware, useOnDisk } from '@/components/setup/hooks'
-import { H3_STOCK_CKPT, prismCompactFor, videoFilesFor, videoStarterFor, type StarterModel } from '@/lib/models/starter'
+import { H3_STOCK_CKPT, prismCompactFor, prismPending, videoFilesFor, videoStarterFor, type StarterModel } from '@/lib/models/starter'
 import { assetInstalled } from '@/lib/models/ltx23-assets'
 import {
   H3_TURBO,
@@ -43,12 +43,12 @@ import {
 import { keepRefMod, listRefMods, withRefMod, type RefModEntry } from '@/lib/generation/refmods'
 import { useAddonLock, LTX_DIRECTOR_ADDON, PROMPT_HELPER_ADDON } from '@/lib/addons/useAddonLock'
 import { migrateWriterId, simpleLtxSettings } from '@/lib/prompt-builder/video-picks'
-import { editBlockReason, editInstallReason, refCheckpointReason, editHasInstruction, editSourceRef, withVideoEditTask, EDIT_ARRIVAL_RESET, editFilesListed, EDIT_FILES_UNKNOWN, type EditFilesReady } from '@/lib/video/edit-source'
+import { editBlockReason, editInstallReason, refCheckpointReason, editHasInstruction, editSourceRef, withVideoEditTask, wordsForTask, EDIT_ARRIVAL_RESET, editFilesListed, EDIT_FILES_UNKNOWN, type EditFilesReady } from '@/lib/video/edit-source'
 import { withMarkedArea, markJobFields, restorableVideoMark, lostEverywhere } from '@/lib/video/edit-marks'
 import { useEditVideoMarks, trackFresh, markOpen } from '@/lib/generation/edit-video-marks-store'
 import { useEditMask } from '@/lib/generation/edit-mask-store'
 import type { MarkState } from '@/lib/video/edit-video-block'
-import { editVideoBlockReason } from '@/lib/video/edit-video-block'
+import { editVideoBlockReason, PRISM_PENDING } from '@/lib/video/edit-video-block'
 import { cutFromHandles } from '@/lib/generation/clip-compare'
 import { videoEditTaskById, videoEditTaskOf, videoStepLabel, type VideoEditTaskId } from '@/lib/workflows/video-edit-tasks'
 import { buildVideoFinishPrompt, EDIT_VIDEO_TOOL_PREFIX } from '@/lib/workflows/video-finish'
@@ -60,11 +60,11 @@ import { swapCapabilities } from '@/lib/generation/useVideoFaceSwap'
 import { v4 as uuidv4 } from 'uuid'
 import { visionShots } from '@/lib/workflows/director-timeline'
 import { lastFrameB64, shotVisionB64 } from './director/lane-media'
-import { clipViewUrl } from '@/lib/generation/useContinueVideo'
+import { clipViewUrl, withoutReferenceTags } from '@/lib/generation/useContinueVideo'
 import { buildEnhanceArgs, missingFrame } from '@/lib/comfyui/enhance-args'
 import { useUiMode, arriveAdvanced } from '@/lib/ui-mode'
 import { simpleVideoMode, simpleVideoValues, advancedVideoReasons, simpleEditVideoValues, advancedEditVideoReasons } from '@/lib/workflows/simple-values'
-import { VIDEO_FORM_KEYS, claimsPrefill, pageParams, type VideoPage } from '@/lib/workflows/video-page'
+import { VIDEO_FORM_KEYS, claimsPrefill, pageParams, savedWords, type VideoPage } from '@/lib/workflows/video-page'
 import { embedKey, filmExtra, isEmbedded, prefillId, saveFilmSettings, tellSettled } from '@/lib/embed'
 import { estimateSeconds, secondsPerUnit } from '@/lib/generation/video-cost'
 
@@ -180,6 +180,8 @@ function useVideoFormState(page: VideoPage) {
   const [cutRangeFor, setCutRangeFor] = useState<{ source: string; startSec: number; endSec: number } | null>(null)
   const [cutting, setCutting] = useState(false)
   const [restored, setRestored] = useState(false)
+  /** Generate Video restored a session that was an edit (2.1.1 and before): what it asked for. */
+  const [leftEdit, setLeftEdit] = useState<Pick<VideoGenerationParams, 'prompt' | 'editKind'> | null>(null)
   // The restore found a saved session — only then is the opening pick someone's choice to keep.
   const hadSession = useRef(false)
   /** An arriving clip's Video Editing handle (null: it came from elsewhere), until the sync puts it on the History. */
@@ -212,6 +214,9 @@ function useVideoFormState(page: VideoPage) {
   // 12–16 GB cards render PRISM's W6A8 file, 24 GB and up the int8 one (owner, 2026-11-27).
   const prismCompact = prismCompactFor(hw, prismListed?.size ? prismListed : onDisk)
   const h3Ckpt = params.h3Checkpoint
+  // Until ComfyUI's list and the card are known that is a guess: Generate waits (it asked for the small file on a
+  // 32 GB PC that has the full one). `=== true` is for the React Compiler: with the bare call it skips this whole hook.
+  const prismUnknown = workflow.id === 'minimax-h3' && h3Ckpt === 'prism' && prismPending(prismListed?.size, unetAnswered, !!hw) === true
   const neededFiles = videoFilesFor(workflow.id, h3Ckpt, effectiveMode, prismCompact)
   const missingNames = onDisk ? neededFiles.filter((f) => !onDisk.has(f)) : []
   const videoMissing: { files: string[]; model: StarterModel | null } | null =
@@ -462,7 +467,9 @@ function useVideoFormState(page: VideoPage) {
           refVideos: undefined, refAudios: undefined, refAudioRoles: undefined, editSource: undefined, editSourceWidth: undefined,
           editSourceHeight: undefined, editSourceFrames: undefined, editSourceHasAudio: undefined, editSourceFps: undefined,
           editPictures: undefined, editPictureRoles: undefined, editFirstFrame: undefined, editFaceChecked: undefined,
-          editPictureNotes: undefined }))
+          editPictureNotes: undefined, ...savedWords(page, saved.params ?? {}) }))
+        // Its words were about a clip: left out here, and the page says where editing went (`EditMovedNotice`).
+        if (page === 'video' && saved.params?.mode === 'edit') setLeftEdit({ prompt: saved.params.prompt ?? '', editKind: saved.params.editKind })
         // A form saved before the writer picker holds "None" or a bare Ollama name.
         if (saved.settings) setSettings((s) => ({ ...s, ...saved.settings, model: migrateWriterId(saved.settings?.model ?? '') }))
         hadSession.current = !!saved.params
@@ -501,7 +508,13 @@ function useVideoFormState(page: VideoPage) {
     const fresh = page === 'edit' ? EDIT_ARRIVAL_RESET : {}
     refHandoff.current = named?.id === 'minimax-h3' && prefill.params.mode === 'ref2v' && !prefill.params.h3Checkpoint
     // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing form from prefill store
-    setParams((p) => pageParams(page, { ...p, ...fresh, ...(named ? { videoModel: named.id } : {}), ...rolesFollowSounds(prefill.params) }))
+    setParams((p) => {
+      // The words typed for the task before stay with it; the arriving task starts from its own.
+      const words = page === 'edit' ? wordsForTask(p, videoEditTaskOf(prefill.params)) : {}
+      const next = pageParams(page, { ...p, ...fresh, ...words, ...(named ? { videoModel: named.id } : {}), ...rolesFollowSounds(prefill.params) })
+      // A continuation without its references: <Picture 1> in the prompt would name nothing.
+      return next.continueFrom && prefill.params.continueFrom && next.mode !== 'ref2v' ? { ...next, prompt: withoutReferenceTags(next.prompt) } : next
+    })
     // A send that needs Advanced (an end frame, LoRAs, several takes) switches to it.
     arriveAdvanced(page === 'edit' ? advancedEditVideoReasons(prefill.params) : advancedVideoReasons(prefill.params, prefill.huntCount))
     // A send that names its model is a pick, like the image form's ?workflow= link: the opening check leaves it alone.
@@ -583,6 +596,8 @@ function useVideoFormState(page: VideoPage) {
       localStorage.setItem(embedKey(VIDEO_FORM_KEYS[page]), JSON.stringify({
         params: {
           ...params,
+          // Marks a form that keeps its words per task (`savedWords`).
+          ...(page === 'edit' ? { editWords: params.editWords ?? {} } : {}),
           inputImage: undefined,
           inputImageWidth: undefined,
           inputImageHeight: undefined,
@@ -818,8 +833,9 @@ function useVideoFormState(page: VideoPage) {
 
   // Every path into an edit lands here before Generate: the button, the toast.
   const editBlock = page === 'edit'
-    ? editVideoBlockReason(renderParams, task, { clipError, cutFrames, mark, vramGb, install: { editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady } })
+    ? editVideoBlockReason(renderParams, task, { clipError, cutFrames, mark, vramGb, prismPending: prismUnknown, install: { editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady } })
     : editBlockReason(renderParams) ?? editInstallReason(renderParams, { editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady })
+      ?? (prismUnknown ? PRISM_PENDING : null)
 
   // The clip to edit IS the History's current step (spec 2026-11-28, as Edit Image's picture 1). Whoever moved
   // last wins: a new clip (upload, Gallery, Regenerate) starts or moves the History; a History move (a step
@@ -865,7 +881,7 @@ function useVideoFormState(page: VideoPage) {
   const handleEditGenerate = useCallback(async (more?: { seed: number; versions: number }) => {
     // "Try N more" from Pick a version: the same edit again, on the seeds after the group's last.
     const p = more ? { ...renderParams, seed: more.seed, versions: more.versions } : renderParams
-    const blocked = editVideoBlockReason(p, task, { clipError, cutFrames, mark, vramGb, install: { editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady } })
+    const blocked = editVideoBlockReason(p, task, { clipError, cutFrames, mark, vramGb, prismPending: prismUnknown, install: { editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady } })
     if (blocked) {
       toast.error(blocked)
       return
@@ -916,7 +932,7 @@ function useVideoFormState(page: VideoPage) {
           `Cut ${cutRange!.startSec.toFixed(1)}–${end.toFixed(1)} s`, source, undefined, cutRange!.startSec,
         )
         // The part is the clip to edit now; Cut has done its work.
-        setParams((q) => ({ ...q, editVideoTask: 'change', editKind: 'vfx' }))
+        setParams((q) => withVideoEditTask(q, 'change'))
         toast.success('Cut. The part is the clip to edit now.')
       } catch (e) {
         toast.error(`Cut failed: ${e instanceof Error ? e.message : String(e)}`)
@@ -958,7 +974,7 @@ function useVideoFormState(page: VideoPage) {
     } finally {
       setIsGenerating(false)
     }
-  }, [renderParams, task, clipError, cutFrames, cutRange, mark, editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady, workflow, clientId, addJob, prismCompact, vramGb])
+  }, [renderParams, task, clipError, cutFrames, cutRange, mark, editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady, workflow, clientId, addJob, prismCompact, prismUnknown, vramGb])
 
   // Pick a version's "Try N more" asks through the History store; the form queues it and says when it is done.
   const tryMore = useEditVideoHistory((st) => st.tryMore)
@@ -982,6 +998,7 @@ function useVideoFormState(page: VideoPage) {
       return
     }
     const blocked = editBlockReason(p) ?? editInstallReason(p, { editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady })
+      ?? (prismUnknown ? PRISM_PENDING : null)
     if (blocked) {
       toast.error(blocked)
       return
@@ -1058,7 +1075,7 @@ function useVideoFormState(page: VideoPage) {
     } finally {
       setIsGenerating(false)
     }
-  }, [page, handleEditGenerate, renderParams, simple, workflow, clientId, addJob, huntCount, helperSave, editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady, prismCompact])
+  }, [page, handleEditGenerate, renderParams, simple, workflow, clientId, addJob, huntCount, helperSave, editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady, prismCompact, prismUnknown])
 
   // Cancel the in-flight render, or the whole candidate batch during a seed hunt.
   const handleCancel = useCallback(async () => {
@@ -1076,7 +1093,7 @@ function useVideoFormState(page: VideoPage) {
   }, [page])
 
   return {
-    page,
+    page, leftEdit,
     task, pickTask, setEditReady, vramGb, clipError, setClipError, cutRange, setCutRange, cutFrames, cutting,
     workflow, params, set, setParams,
     settings, onSettingChange, applySettings, options,

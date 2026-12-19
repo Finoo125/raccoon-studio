@@ -1,5 +1,5 @@
 import type { SetupJob } from './setup-jobs'
-import { belowTier, type Tier } from './tiers'
+import { belowTier, OLLAMA_TIERS, type Tier } from './tiers'
 import type { ScanResult, WriterModel } from './types'
 
 export type WriterApp = 'builtin' | 'ollama' | 'lmstudio' | 'server'
@@ -44,10 +44,15 @@ export function writerOptions(scan: ScanResult): WriterOption[] {
  * The remembered writer while it is still there; else the first ready one; else
  * whatever exists. The fallback passes over `avoid` (models too small for the
  * job) while anything else is there; a writer the user chose is never avoided.
+ * Among Ollama's models it takes the setup's own, measured ones first: the list is alphabetical, and an unmeasured
+ * model on top (WeirdCompound) wrote the shiny-skin words the video rules forbid.
  */
 export function pickWriter(chosen: string, options: readonly WriterOption[], avoid: readonly string[] = []): WriterOption | null {
   const fits = (o: WriterOption) => !avoid.includes(o.id)
-  return options.find((o) => o.id === chosen) ?? options.find((o) => !o.off && fits(o)) ?? options.find((o) => !o.off)
+  const first = options.find((o) => !o.off && fits(o))
+  const measured = first?.app === 'ollama'
+    ? OLLAMA_TIERS.map((t) => options.find((o) => o.id === `ollama:${t.model}` && !o.off && fits(o))).findLast(Boolean) : undefined
+  return options.find((o) => o.id === chosen) ?? measured ?? first ?? options.find((o) => !o.off)
     ?? options.find(fits) ?? options[0] ?? null
 }
 

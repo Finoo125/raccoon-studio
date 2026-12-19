@@ -4,6 +4,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { buildAsset } from './media-asset'
+import { probeMedia } from './ffprobe'
 
 // Real files made by ffmpeg: what the preview places must be the size ffmpeg shows (review I3, I4).
 const HAS_FFMPEG = spawnSync('ffmpeg', ['-version']).status === 0
@@ -31,5 +32,33 @@ describe.skipIf(!HAS_FFMPEG)('buildAsset', () => {
   it('records a video’s frame rate (part 6: a slow part needs no made copy when the file has the frames)', async () => {
     ff('-f', 'lavfi', '-i', 'testsrc=size=320x176:rate=60:duration=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', 'fast.mp4')
     expect((await buildAsset(path.join(dir, 'fast.mp4'), 'imported'))?.fps).toBe(60)
+  })
+
+  const SOURCES = ['-f', 'lavfi', '-i', 'testsrc2=size=320x176:rate=24:duration=9', '-f', 'lavfi', '-i', 'sine=d=9']
+  it.each([
+    ['mp4', ['-pix_fmt', 'yuv420p', '-movflags', '+faststart']],
+    ['mkv', ['-pix_fmt', 'yuv420p']],
+    ['mov', ['-c:v', 'prores_ks', '-movflags', '+faststart']],
+  ])('a cut-off %s is as long as what can be read, not as its header says (B-45)', async (ext, codec) => {
+    ff(...SOURCES, ...codec, `whole.${ext}`)
+    const whole = fs.readFileSync(path.join(dir, `whole.${ext}`))
+    fs.writeFileSync(path.join(dir, `cut.${ext}`), whole.subarray(0, Math.round(whole.length / 4)))
+    expect((await buildAsset(path.join(dir, `whole.${ext}`), 'imported'))?.durationSec).toBeCloseTo(9, 1)
+    expect((await probeMedia(path.join(dir, `cut.${ext}`))).durationSec).toBeCloseTo(9, 1)
+    const cut = (await buildAsset(path.join(dir, `cut.${ext}`), 'imported'))!.durationSec
+    expect(cut).toBeGreaterThan(1)
+    expect(cut).toBeLessThan(4)
+  })
+
+  it('a clip whose sound is longer than its picture is whole (B-45)', async () => {
+    ff('-f', 'lavfi', '-i', 'testsrc2=size=320x176:rate=24:duration=2', '-f', 'lavfi', '-i', 'sine=d=6', '-pix_fmt', 'yuv420p', 'long-sound.mp4')
+    expect((await buildAsset(path.join(dir, 'long-sound.mp4'), 'imported'))?.durationSec).toBeCloseTo(6, 1)
+  })
+
+  it('a file that is not what its name says is said so in one plain line, without its path (B-47)', async () => {
+    for (const [name, kind] of [['text.mp4', 'a video'], ['text.webm', 'a video'], ['text.mp3', 'a sound']]) {
+      fs.writeFileSync(path.join(dir, name), 'just some words')
+      await expect(buildAsset(path.join(dir, name), 'imported')).rejects.toThrow(new Error(`${name} is not ${kind} this studio can read`))
+    }
   })
 })

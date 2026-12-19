@@ -13,6 +13,8 @@ export interface FaceDetailerRefs {
     sampler_name: string
     scheduler: string
     denoise: number
+    /** The picture's own seed: the same seed redraws the same face. */
+    seed: number
   }
   /** Text appended to the face pass's conditioning. Default: the skin-texture [CONCAT] below. */
   wildcard?: string
@@ -89,7 +91,7 @@ export function appendFaceDetailer(wf: ComfyUIPrompt, refs: FaceDetailerRefs): v
       steps: sampler.steps,
       cfg: sampler.cfg,
       sampler_name: sampler.sampler_name,
-      seed: Math.floor(Math.random() * 9999999999999),
+      seed: sampler.seed,
     },
   }
 

@@ -233,7 +233,7 @@ function mossPreset(v: MossVariant): WorkflowDefinition {
           vae: ['m:vae', 0],
           positive: ['m:pos', 0],
           negative: ['m:neg', 0],
-          sampler: { ...refine, denoise: 0.25 },
+          sampler: { ...refine, denoise: 0.25, seed },
         })
       }
 

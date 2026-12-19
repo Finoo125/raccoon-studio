@@ -1,6 +1,6 @@
 import type { MovieAsset } from '@/types/movie'
 import { writeHandoff, type Handoff } from '@/lib/video-edit/handoff'
-import { importFile } from './media'
+import { importFile, importedAsset } from './media'
 
 /** What a way in needs of the router (Next's `useRouter()`). */
 type Router = { push: (href: string) => void }
@@ -42,8 +42,7 @@ export function sendTo(projectId: string, h: Handoff, router: Router): void {
 /** One clip's file made into the project's asset (the import route probes it); throws a plain message. */
 export async function importAsset(projectId: string, path: string): Promise<MovieAsset> {
   const res = await fetch(`/api/movies/${projectId}/import`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }) })
-  if (!res.ok) throw new Error(`${path.split(/[\\/]/).pop()} could not be added`)
-  return ((await res.json()) as { asset: MovieAsset }).asset
+  return importedAsset(res, `${path.split(/[\\/]/).pop()} could not be added`)
 }
 
 /** A project name from the clips: the one clip's name, else how many. */

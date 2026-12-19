@@ -1,6 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { toast } from 'sonner'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import VideoGenerationForm from '@/components/generation/VideoGenerationForm'
@@ -9,15 +11,41 @@ import RecentVideoRail from '@/components/generation/RecentVideoRail'
 import VideoInspector from '@/components/generation/VideoInspector'
 import DirectorLayout from '@/components/generation/director/DirectorLayout'
 import { VideoFormProvider, useVideoForm } from '@/components/generation/video-form-context'
+import { useStudioStore } from '@/lib/generation/studio-store'
+import { VIDEO_PAGE_PATH } from '@/lib/workflows/video-page'
 
 export default function GenerateVideosPage() {
   return (
     <VideoFormProvider>
       <Stage />
+      <EditMovedNotice />
       {/* Inspector modal (opens when a rail thumbnail is clicked) */}
       <VideoInspector />
     </VideoFormProvider>
   )
+}
+
+/** A session last saved in Edit opens here as Text → Video without its words: says so, and takes them to Edit Video. */
+function EditMovedNotice() {
+  const { leftEdit } = useVideoForm()
+  const setPrefill = useStudioStore((s) => s.setPrefill)
+  const router = useRouter()
+  useEffect(() => {
+    if (!leftEdit) return
+    toast('Editing a clip has its own page now', {
+      id: 'edit-moved',
+      description: 'Your last session here was an edit. Its words are not used as a prompt for a new video.',
+      duration: 15_000,
+      action: {
+        label: 'Open Edit Video',
+        onClick: () => {
+          if (leftEdit.prompt.trim()) setPrefill({ workflowId: 'minimax-h3', params: { mode: 'edit', videoModel: 'minimax-h3', ...leftEdit } })
+          router.push(VIDEO_PAGE_PATH.edit)
+        },
+      },
+    })
+  }, [leftEdit, router, setPrefill])
+  return null
 }
 
 /**

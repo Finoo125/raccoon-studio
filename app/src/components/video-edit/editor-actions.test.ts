@@ -453,6 +453,24 @@ describe('Simple shape (part 4)', () => {
 })
 
 
+describe('finding a face again (B-55)', () => {
+  test('asks for the part in the film, and a failure keeps the path there was', async () => {
+    const { store, actions } = setup()
+    const asked: unknown[] = []
+    const answers = [{ status: 200, body: { path: [{ atSec: 0, x: 0.4, y: 0.3 }] } }, { status: 502, body: { error: 'ComfyUI is not reachable' } }]
+    vi.stubGlobal('fetch', async (_u: string, init: { body: string }) => { asked.push(JSON.parse(init.body)); const a = answers.shift()!; return new Response(JSON.stringify(a.body), { status: a.status }) })
+    try {
+      const { inSec, outSec } = video(store.getState())[0]
+      expect(await actions.followFace('A', true)).toBeNull()
+      expect(asked[0]).toMatchObject({ fromSec: inSec, toSec: outSec })
+      expect(await actions.findFace('A')).toEqual({ error: 'ComfyUI is not reachable' })
+      expect(video(store.getState())[0].frame?.followFace).toEqual({ path: [{ atSec: 0, x: 0.4, y: 0.3 }] })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
 describe('finding a face without SAM 3.1 (final review #8)', () => {
   test('a clip keeps waiting for its face, and finds it once SAM 3.1 is there', async () => {
     const { store, actions } = setup()

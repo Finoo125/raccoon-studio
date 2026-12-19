@@ -188,9 +188,22 @@ export function withEditEngine(p: VideoGenerationParams, engine: 'standard' | 'v
   return { ...p, editEngine: engine, editVideoTask: 'follow-frame' }
 }
 
+/**
+ * The words box when task `id` is picked: the words last typed for it, with the current ones kept for the task they were
+ * written for. One task's words never go into another's instruction.
+ */
+export function wordsForTask(p: VideoGenerationParams, id: VideoEditTaskId): Pick<VideoGenerationParams, 'prompt' | 'editWords'> {
+  // Under Loosely the grid reads Change something, the job still names its own task; a job from before tasks (or an old
+  // Change something with a first frame) is the task it reads as.
+  const from = p.editVideoTask && p.editVideoTask !== 'change' ? p.editVideoTask : videoEditTaskOf(p)
+  if (from === id) return { prompt: p.prompt, editWords: p.editWords }
+  const editWords = { ...p.editWords, [from]: p.prompt }
+  return { prompt: editWords[id] ?? '', editWords }
+}
+
 export function withVideoEditTask(p: VideoGenerationParams, id: VideoEditTaskId): VideoGenerationParams {
   const task = videoEditTaskById(id)
-  let next: VideoGenerationParams = { ...p, editVideoTask: id, ...(task.kind ? { editKind: task.kind } : {}) }
+  let next: VideoGenerationParams = { ...p, ...wordsForTask(p, id), editVideoTask: id, ...(task.kind ? { editKind: task.kind } : {}) }
   // A first frame makes Change something read as Follow an edited frame (videoEditTaskOf): another task drops it.
   if (!task.firstFrame) next = { ...next, editFirstFrame: undefined }
   // Loosely reads every task as Change something (videoEditTaskOf); a tool never reads Follow, so it drops it.
@@ -205,10 +218,6 @@ export function withVideoEditTask(p: VideoGenerationParams, id: VideoEditTaskId)
     }
     next = { ...next, editPictureRoles: [role, ...(p.editPictureRoles ?? []).slice(1)] }
   }
-  // Swap person's words are a person's description, New sound's are sounds: neither carries to another task.
-  const wordsOf = (t: VideoEditTaskId) => (t === 'swap-person' || t === 'new-sound' ? t : 'instruction')
-  // The task the words were written for: under Loosely the grid reads Change something, the job still names its own.
-  if (wordsOf(p.editVideoTask ?? videoEditTaskOf(p)) !== wordsOf(id)) next = { ...next, prompt: '' }
   return (h3EditKind(p) === 'head') !== (h3EditKind(next) === 'head') ? { ...next, editPictureNotes: undefined } : next
 }
 

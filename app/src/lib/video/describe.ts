@@ -1,6 +1,7 @@
 import type { ComfyUIPrompt } from '@/types/comfyui'
 import type { VideoGenerationParams } from '@/types/video-workflow'
 import { cleanModelText } from '@/lib/prompts/clean-model-text'
+import { orderedRefImages } from '@/lib/workflows/minimax-h3'
 
 /** Krea2's text encoder — a Qwen3-VL-4B that can also write. H3's own 32B encoder cannot (it returns commas). */
 export const KREA2_TEXT_ENCODER = 'qwen3vl_4b_fp8_scaled.safetensors'
@@ -21,6 +22,13 @@ const OTHER = `Describe the main subject of this picture for a video edit. ${ONL
 
 export function describeQuestion(role: string | null, head: boolean): string {
   return head ? HEAD : QUESTIONS[role ?? ''] ?? OTHER
+}
+
+/** The picture slots Describe pictures describes: Swap head only the one face that renders, otherwise every picture. */
+export function describeSlots(files: (string | undefined)[] | undefined, roles: (string | undefined)[] | undefined, head: boolean): number[] {
+  const order = orderedRefImages(files, roles)
+  const slots = head ? [order.find((x) => x.role === 'character') ?? order[0]] : order
+  return slots.flatMap((x) => (x ? [x.slot] : []))
 }
 
 /**

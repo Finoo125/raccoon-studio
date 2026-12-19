@@ -24,3 +24,14 @@ export function cutFromHandles(startSec: number, endSec: number): { startSec: nu
   const frames = cutLength(Math.round((endSec - startSec) * 24))
   return frames === null ? null : { startSec, frames }
 }
+
+/** Where the End handle stands: the end of the part that is kept, or as dragged while the part is too short to keep. */
+export function cutEnd(startSec: number, endSec: number): number {
+  const kept = cutFromHandles(startSec, endSec)
+  return kept ? startSec + kept.frames / 24 : endSec
+}
+
+/** End one length (17 frames) further or back, for the arrow keys: one frame would snap straight back. */
+export function nextCutEnd(startSec: number, endSec: number, step: 1 | -1): number {
+  return cutEnd(startSec, endSec) + (step * 17) / 24
+}

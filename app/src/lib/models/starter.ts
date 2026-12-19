@@ -296,6 +296,14 @@ export function prismCompactFor(hw: Hardware | null, onDisk: Set<string> | null)
 }
 
 /**
+ * Whether `prismCompactFor` can only guess yet: ComfyUI's list has not answered, or the card has not and the number of
+ * PRISM files listed (undefined: unreadable) does not decide alone.
+ */
+export function prismPending(filesListed: number | undefined, listAnswered: boolean, cardKnown: boolean): boolean {
+  return !listAnswered || (filesListed !== 1 && !cardKnown)
+}
+
+/**
  * The server routes' rule (Film API, video helper; no card to ask): the W6A8 file only when it is the one PRISM file
  * ComfyUI lists. Setup downloads only that file on 12–16 GB cards.
  */

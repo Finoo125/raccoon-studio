@@ -18,6 +18,7 @@ import { MINIMAX_H3_ASSETS } from '@/lib/models/minimax-h3-assets'
 import type { StarterFile } from '@/lib/models/starter'
 import { TESTED_CHECKPOINTS, looseRefuses, usesViggle, videoTaskClipProblem, type VideoEditTask } from '@/lib/workflows/video-edit-tasks'
 import { MAX_VERSIONS, versionSeeds } from '@/lib/generation/edit-versions'
+import { hasPicturesRow } from '@/lib/video/edit-video-block'
 
 /** Each edit LoRA as a download in place; module-level, so ToolDownload sees one stable file. */
 const fileOf = (name: string): StarterFile | null => {
@@ -187,7 +188,7 @@ export default function EditVideoForm() {
       {/* Advanced keeps today's pictures block (roles, descriptions, the face swap) where the words decide
           what a picture is for, and for the head swap's describer; Follow an edited frame keeps it on Standard
           (Viggle renders the frame alone); every other task takes one picture. */}
-      {!simple && (task.id === 'change' || task.id === 'swap-head' || (task.firstFrame && !viggle)) ? <EditPicturesRow /> : <TaskPictureField />}
+      {!simple && hasPicturesRow(params, task) ? <EditPicturesRow /> : <TaskPictureField />}
 
       {!simple && !task.tool && (
         <>

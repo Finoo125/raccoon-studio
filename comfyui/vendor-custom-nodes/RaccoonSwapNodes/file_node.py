@@ -107,7 +107,7 @@ class RaccoonVideoFaceSwapFile:
         model_path = _resolve_model(swap_model)
         occluder = None if occlusion in (OCCLUSION_OFF, None, '') else _occluder_path(occlusion)
         # Slots before the swapper and the clip: a bad slot should not cost an ONNX load or a pass first.
-        characters = RaccoonVideoFaceSwap()._characters(slots, model_path, cfg)
+        characters = RaccoonVideoFaceSwap()._characters(slots, model_path, cfg, min_score)
         session = swapper.get_session(model_path)
         restorer = (None if restore in (enhancer.RESTORE_OFF, None, '')
                     else (swapper.get_session(enhancer.restorer_path(restore)), restore_strength))

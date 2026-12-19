@@ -66,11 +66,14 @@ export function checkPrefill(body: unknown): FilmVideoPrefill | { error: string 
  */
 /**
  * `readInput` = an input-dir file as base64, or null: an i2v start goes in as a `videoSeed` too, the way the
- * Director's beats send theirs, so the slot shows it and Help me write sees it.
+ * Director's beats send theirs, so the slot shows it and Help me write sees it. A start it cannot read is left out: the
+ * form then asks for a start picture, instead of writing to one nobody could see.
  */
 export function studioPrefill(p: FilmVideoPrefill, readInput?: (file: string) => string | null): StudioPrefill {
   const refs = p.references.length > 0 || !!p.end || !!p.middle || !!p.voiceSample
   const i2v = !refs && !!p.start && !p.continueFrom
+  const b64 = i2v && readInput ? readInput(p.start!.file) : ''
+  const shown = i2v && b64 !== null ? p.start : undefined
   const kf = (x: { file: string; width: number; height: number }) => ({ image: x.file, width: x.width, height: x.height })
   return {
     params: {
@@ -82,10 +85,10 @@ export function studioPrefill(p: FilmVideoPrefill, readInput?: (file: string) =>
       refVideos: [], refAudios: p.voiceSample ? [p.voiceSample] : [], refAudioRoles: p.voiceSample ? [{ kind: 'voice' }] : [],
       keyframes: refs && (p.start || p.middle || p.end)
         ? { ...(p.start ? { start: kf(p.start) } : {}), ...(p.middle ? { middle: kf(p.middle) } : {}), ...(p.end ? { end: kf(p.end) } : {}) } : undefined,
-      ...(i2v && p.start ? { inputImage: p.start.file, inputImageWidth: p.start.width, inputImageHeight: p.start.height } : {}),
+      ...(i2v ? { inputImage: shown?.file, inputImageWidth: shown?.width, inputImageHeight: shown?.height } : {}),
       continueFrom: p.continueFrom,
     },
-    ...(i2v && p.start ? { videoSeed: { filename: p.start.file, b64: readInput?.(p.start.file) ?? '', previewUrl: inputViewUrl(p.start.file) } } : {}),
+    ...(shown ? { videoSeed: { filename: shown.file, b64: b64 ?? '', previewUrl: inputViewUrl(shown.file) } } : {}),
   }
 }
 

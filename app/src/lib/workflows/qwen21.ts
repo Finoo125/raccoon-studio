@@ -443,6 +443,26 @@ function qwen21Preset(v: Qwen21Variant): WorkflowDefinition {
         })
       }
 
+      // The encode node rounds picture 1 to multiples of 32 at ~1 MP, which bends its shape by up to ~3 % (1248x1824 came
+      // back 1248x1872, the person a little taller). Same width, the height picture 1's shape asks for: the edit lines up again.
+      if (refs.length > 0) {
+        const image = wf['q:save'].inputs.images
+        wf['q:shape:ref'] = { class_type: 'GetImageSize', inputs: { image: ['q:ref:0', 0] } }
+        wf['q:shape:out'] = { class_type: 'GetImageSize', inputs: { image } }
+        wf['q:shape:height'] = {
+          class_type: 'ComfyMathExpression',
+          inputs: {
+            expression: 'round(a * b / c)',
+            'values.a': ['q:shape:out', 0], 'values.b': ['q:shape:ref', 1], 'values.c': ['q:shape:ref', 0],
+          },
+        }
+        wf['q:shape'] = {
+          class_type: 'ImageScale',
+          inputs: { image, upscale_method: 'lanczos', width: ['q:shape:out', 0], height: ['q:shape:height', 1], crop: 'disabled' },
+        }
+        wf['q:save'].inputs.images = ['q:shape', 0]
+      }
+
       // Turbo and Base: always on, `detailer: false` ignored: a Qwen render without it poisoned the NEXT Krea2
       // detailer render (noise / black until restart) in 9/9 fresh-process rounds, 3/3 clean with it (see `noHires`
       // above). The form shows it locked on. The Edit preset honours the switch (owner 2026-12-09), on by default,
@@ -455,7 +475,7 @@ function qwen21Preset(v: Qwen21Variant): WorkflowDefinition {
           vae: ['q:vae', 0],
           positive: ['q:enc', 0],
           negative: ['q:enc', 1],
-          sampler: { steps: v.refineSteps ?? v.steps, cfg: 1, ...QWEN21_REFINE, denoise: 0.25 },
+          sampler: { steps: v.refineSteps ?? v.steps, cfg: 1, ...QWEN21_REFINE, denoise: 0.25, seed },
         })
       }
 

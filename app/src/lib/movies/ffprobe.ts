@@ -1,5 +1,6 @@
 import { execFile } from 'child_process'
 import fs from 'fs'
+import path from 'path'
 import { promisify } from 'util'
 import { ffprobeBin, friendlyFfmpegError } from './ffmpeg-bin'
 
@@ -59,6 +60,23 @@ export function displaySize(p: ProbeResult): { width?: number; height?: number }
 type Exec = (bin: string, args: string[]) => Promise<{ stdout: string }>
 
 const PICTURE = /\.(png|jpe?g|webp|gif|bmp)$/i
+const SOUND = /\.(mp3|wav|flac|ogg|m4a|aac)$/i
+
+/**
+ * Why a file could not be probed, in one plain line: execFile's own message is the whole command line with the file's
+ * full path (B-47). ENOENT (no ffprobe) keeps its hint.
+ */
+function probeProblem(e: unknown, bin: string, filePath: string): string {
+  const stderr = (e as { stderr?: unknown } | null)?.stderr
+  if (typeof stderr !== 'string' || !stderr.trim()) return friendlyFfmpegError(e, bin)
+  const name = /^https?:/i.test(filePath) ? new URL(filePath).searchParams.get('filename') ?? 'This file' : path.basename(filePath)
+  if (/Invalid data found|moov atom not found/i.test(stderr)) {
+    const kind = PICTURE.test(name) ? 'a picture' : SOUND.test(name) ? 'a sound' : 'a video'
+    return `${name} is not ${kind} this studio can read`
+  }
+  const last = stderr.trim().split(/\r?\n/).pop()!
+  return `${name} could not be read: ${last.replace(`${filePath}: `, '')}`
+}
 
 /**
  * Answers by file, kept while the file is unchanged (its time and size): the timeline asks for the same file's strip
@@ -84,7 +102,7 @@ export async function probeMedia(filePath: string, exec: Exec = execFileAsync): 
       const frame = PICTURE.test(filePath) ? ['-show_frames', '-read_intervals', '%+#1'] : []
       ;({ stdout } = await exec(bin, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', ...frame, filePath]))
     } catch (e) {
-      throw new Error(friendlyFfmpegError(e, bin))
+      throw new Error(probeProblem(e, bin, filePath))
     }
     return parseProbe(JSON.parse(stdout) as ProbeJson)
   })()
@@ -93,4 +111,42 @@ export async function probeMedia(filePath: string, exec: Exec = execFileAsync): 
     result.catch(() => probed.delete(filePath)) // a failed probe is asked again
   }
   return result
+}
+
+/** The time of every picture and sound packet from `fromSec` on (read from the file, nothing is decoded). */
+async function packetTimes(filePath: string, fromSec: number): Promise<{ video: number; any: number }> {
+  const { stdout } = await execFileAsync(ffprobeBin(), ['-v', 'error', ...(fromSec > 0 ? ['-read_intervals', `${fromSec}%`] : []),
+    '-show_entries', 'packet=codec_type,pts_time,duration_time', '-of', 'csv=p=0', filePath], { maxBuffer: 1 << 28, windowsHide: true })
+  const last = { video: 0, any: 0 }
+  for (const line of stdout.split('\n')) {
+    const [type, pts, duration] = line.split(',')
+    const at = parseFloat(pts)
+    if ((type !== 'video' && type !== 'audio') || !Number.isFinite(at)) continue
+    // The picture ends at its last packet's start: in a cut-off file that packet is the half one.
+    if (type === 'video') last.video = Math.max(last.video, at)
+    last.any = Math.max(last.any, at + (parseFloat(duration) || 0))
+  }
+  return last
+}
+
+const readable = new WeakMap<ProbeResult, Promise<number>>()
+
+/**
+ * How much of a clip can really be read, in seconds (B-45): a file cut off while it was copied still names its whole
+ * length in its header. Only its last second is looked at (~0.1 s, whatever its length); when nothing is there, the
+ * whole file's packets are read once to find where it ends. A check that fails takes the header's word.
+ */
+export function readableSec(filePath: string, probe: ProbeResult): Promise<number> {
+  const whole = probe.durationSec
+  let have = readable.get(probe)
+  if (!have) {
+    const reaches = (t: { any: number }) => t.any >= whole - 1
+    have = !probe.hasVideo || whole <= 1 ? Promise.resolve(whole) : (async () => {
+      if (reaches(await packetTimes(filePath, whole - 1))) return whole
+      const all = await packetTimes(filePath, 0)
+      return reaches(all) ? whole : all.video
+    })().catch(() => whole)
+    readable.set(probe, have)
+  }
+  return have
 }

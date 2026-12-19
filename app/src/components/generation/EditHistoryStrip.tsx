@@ -1,9 +1,9 @@
 'use client'
 
-import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, Redo2, Undo2, ImageOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import type { EditHistory, EditStep } from '@/lib/generation/edit-history'
+import { branchedFrom, type EditHistory, type EditStep } from '@/lib/generation/edit-history'
 
 /** The box a step's thumbnail fills, ringed when it is the current step. */
 export const stepThumbClass = (current: boolean) => `h-[76px] w-[52px] rounded-md object-cover ${current ? 'ring-2 ring-primary' : 'ring-1 ring-border'}`
@@ -24,6 +24,9 @@ export default function EditHistoryStrip({ history, onBack: back, onForward: for
   goneTitle: string
 }) {
   const [broken, setBroken] = useState<string[]>([])
+  // A kept step lands at the end, out of sight in a long History.
+  const currentRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => { void currentRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [history.currentId]) // braces: Chrome returns a Promise, which React would call as a clean-up
   if (history.steps.length === 0) return null
   const at = history.steps.findIndex((s) => s.id === history.currentId)
 
@@ -44,21 +47,24 @@ export default function EditHistoryStrip({ history, onBack: back, onForward: for
       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1">
         {history.steps.map((step, i) => {
           const current = step.id === history.currentId
+          const branch = branchedFrom(history, i)
           return (
             <Fragment key={step.id}>
               {i > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50" aria-hidden />}
               <button
+                ref={current ? currentRef : undefined}
                 type="button"
                 aria-current={current ? 'step' : undefined}
-                title={step.label}
+                title={branch ? `${step.label} (made ${branch})` : step.label}
                 onClick={() => goTo(step.id)}
-                className={`flex w-[92px] shrink-0 flex-col items-center gap-1 text-[11px] leading-tight ${current ? 'font-bold text-primary' : 'font-semibold text-muted-foreground hover:text-foreground'}`}
+                className={`relative flex w-[92px] shrink-0 flex-col items-center gap-1 text-[11px] leading-tight ${current ? 'font-bold text-primary' : 'font-semibold text-muted-foreground hover:text-foreground'}`}
               >
                 {broken.includes(step.file) ? (
                   <span className="flex h-[76px] w-[52px] items-center justify-center rounded-md border border-dashed border-border" title={goneTitle}>
                     <ImageOff className="h-4 w-4" />
                   </span>
                 ) : thumb(step, { current, onBroken: () => setBroken((b) => [...b, step.file]) })}
+                {branch && <span className="absolute top-[58px] max-w-full truncate rounded bg-black/75 px-1 text-[10px] font-semibold text-white">{branch}</span>}
                 <span className="line-clamp-1 w-full text-center">{i === 0 ? step.label : `${i} · ${step.label}`}</span>
               </button>
             </Fragment>

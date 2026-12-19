@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  appendSteps, currentStep, parentStep, startHistory, stepBy, syncPictureOne, syncSeenAfter, useEditHistory,
+  appendSteps, branchedFrom, currentStep, parentStep, startHistory, stepBy, syncPictureOne, syncSeenAfter, useEditHistory,
   EMPTY_HISTORY, useEditVideoHistory, EDIT_VIDEO_HISTORY_KEY,
 } from './edit-history'
 
@@ -22,6 +22,12 @@ describe('edit history', () => {
     expect(h.steps[0].id).toBe('s1')
     expect(currentStep(h)?.id).toBe('s50')
     expect(parentStep(h, h.steps[0])).toBeUndefined() // its parent s0 was dropped
+  })
+  // B-29: an edit made from an older step lands at the end and said nothing about it.
+  it('names the step a branch was made from; a step after its own parent needs no name', () => {
+    const step = (id: string, parentId?: string) => ({ id, file: `${id}.png`, label: id, parentId })
+    const h = appendSteps(startHistory('a.png', 's0'), [step('s1', 's0'), step('s2', 's1'), step('s3', 's1'), step('s4', 's0'), step('s5', 'gone')], 's5')
+    expect(h.steps.map((_, i) => branchedFrom(h, i))).toEqual([null, null, null, 'from 1', 'from Original', null])
   })
   it('moves back and forward in list order, clamped', () => {
     const h = appendSteps(startHistory('a.png', 's1'), [{ id: 's2', file: 'b.png', label: 'x' }], 's2')

@@ -86,7 +86,8 @@ describe('Saver (long-film round, items 1, 2, 5, 7)', () => {
     t.saver.change(model('B'))
     await vi.advanceTimersByTimeAsync(60_000)
     expect(t.sent).toHaveLength(1)
-    expect(t.saver.pending).toBe(true)
+    // Nothing left to wait for: the Reload the banner asks for must not bring up "leave site?" (B-09).
+    expect(t.saver.pending).toBe(false)
   })
 
   test('a project that is gone (404) is not retried', async () => {
@@ -96,6 +97,7 @@ describe('Saver (long-film round, items 1, 2, 5, 7)', () => {
     expect(t.sent).toHaveLength(1)
     expect(t.last().failed).toBe(true)
     expect(t.last().gone).toBe(true)
+    expect(t.saver.pending).toBe(false)
   })
 
   test('the keepalive cap counts bytes, not characters', async () => {

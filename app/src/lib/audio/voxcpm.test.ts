@@ -44,6 +44,11 @@ describe('spokenText', () => {
       .toBe('(An old man, happy, excited, bright and fast)The train leaves at seven.')
     expect(spokenText(line())).toBe('The train leaves at seven.')
   })
+  it('leaves emojis out: the model voices them (B-35)', () => {
+    expect(spokenText(line({ text: 'Ahoy! \u{1F3F4}\u200D\u2620\uFE0F We sail at dawn \u{1F305} \u{1F44D}\u{1F3FD}, ok? \u{1F1E9}\u{1F1EA}' })))
+      .toBe('Ahoy! We sail at dawn, ok?')
+    expect(spokenText(line({ text: 'At 7 #1 * Grüße\nZweite Zeile' }))).toBe('At 7 #1 * Grüße\nZweite Zeile')
+  })
 })
 
 describe('buildVoiceGraph', () => {

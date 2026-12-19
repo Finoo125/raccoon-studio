@@ -15,6 +15,9 @@ export function versionSeeds(base: number, n: number): number[] {
   return Array.from({ length: n }, (_, i) => base + i)
 }
 
+/** Pick a version's columns: three or four wide clips side by side are thin strips, so they stand in two. */
+export const versionColumns = (n: number, aspect: number): number => (aspect > 1 ? Math.min(n, 2) : n)
+
 export interface VersionGroup {
   id: string
   from: string

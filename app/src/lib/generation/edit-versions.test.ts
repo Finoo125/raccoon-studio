@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoKeepJob, isVersionJob, jobForOutput, jobLine, latestGroup, pageJobs, pickOpen, stepLabel, tryMoreRequest, versionSeeds, versionsSettled } from './edit-versions'
+import { autoKeepJob, isVersionJob, jobForOutput, jobLine, latestGroup, pageJobs, pickOpen, stepLabel, tryMoreRequest, versionColumns, versionSeeds, versionsSettled } from './edit-versions'
 import { appendSteps, startHistory } from './edit-history'
 import type { GenerationJob, JobStatus } from '@/lib/comfyui/queue'
 
@@ -91,6 +91,10 @@ describe('jobForOutput', () => {
 
 
 describe('versions of clips', () => {
+  it('wide clips stand in two columns from three versions on, tall ones side by side (B-29)', () => {
+    expect([1, 2, 3, 4].map((n) => versionColumns(n, 16 / 9))).toEqual([1, 2, 2, 2])
+    expect([1, 2, 3, 4].map((n) => versionColumns(n, 9 / 16))).toEqual([1, 2, 3, 4])
+  })
   let n = 0
   const job = (over: Omit<Partial<GenerationJob>, 'generationParams'> & { generationParams: object }) =>
     ({ id: `v${++n}`, status: 'done', createdAt: 0, outputImages: [], ...over, generationParams: { prompt: 'p', seed: 1, ...over.generationParams } }) as unknown as GenerationJob

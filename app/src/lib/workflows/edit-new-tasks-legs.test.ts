@@ -86,6 +86,10 @@ describe('windowPlan', () => {
     expect(plan.map((c) => c.overlap)).toEqual([0, 39, 39, 39, 39])
     expect(plan.reduce((n, c) => n + c.frames - c.overlap, 0)).toBe(124)
   })
+  it('refuses windows that never move forward instead of looping forever (B-16)', () => {
+    expect(() => windowPlan(124, 39, 39)).toThrow('longer than their overlap')
+    expect(() => windowPlan(124, 20, 39)).toThrow('longer than their overlap')
+  })
 })
 
 describe('soundOnlyGraph', () => {

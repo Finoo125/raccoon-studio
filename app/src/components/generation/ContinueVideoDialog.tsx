@@ -42,7 +42,7 @@ export default function ContinueVideoDialog() {
     router.push('/generate-videos')
     const refsNote = continuesInReferenceMode(source)
       ? ' Its references come along.'
-      : source ? '' : ' Its settings are not in the queue history, so it continues without references.'
+      : source ? '' : ' Its settings are not in the queue history, so it continues without references; the prompt no longer names any.'
     toast.success(
       (huntCount === 0
         ? 'Continuing from this clip — edit the prompt, then Generate.'

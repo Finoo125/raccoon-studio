@@ -13,7 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useAudioForm, useVoices } from '@/lib/audio/audio-form'
 import { VOXCPM2_FILES, voiceEngineState, type VoiceEngineState } from '@/lib/audio/engine'
-import { audioPrefix, buildVoiceGraph, DELIVERIES, guessLanguage, MAX_SPOKEN_CHARS, type AudioJobParams } from '@/lib/audio/voxcpm'
+import { audioPrefix, buildVoiceGraph, DELIVERIES, guessLanguage, MAX_SPOKEN_CHARS, speakable, type AudioJobParams } from '@/lib/audio/voxcpm'
 import type { Voice } from '@/lib/audio/voices'
 import { useQueueStore } from '@/lib/comfyui/queue'
 import { submitPrompt } from '@/lib/comfyui/submit'
@@ -72,7 +72,9 @@ export default function AudioPanel() {
   const guessed = guessLanguage(text)
   const deliveries = DELIVERIES.filter((d) => !simple || d.simple)
   const tooLong = text.length > MAX_SPOKEN_CHARS
-  const blocked = !text ? 'Write what they say first'
+  // Simple always speaks with a saved voice; without one every take is another made-up voice. Advanced offers that by name.
+  const noVoice = simple && !voice ? (voices.length ? 'Pick a voice first' : 'Make a voice first: press New voice') : null
+  const blocked = noVoice ? noVoice : !speakable(`${text}`) ? 'Write what they say first'
     : tooLong ? `Too long for one take: keep it under ${MAX_SPOKEN_CHARS} characters, or split it`
       : engine === 'no-pack' || engine === 'no-model' ? 'VoxCPM2 is not ready' : null
 
@@ -138,7 +140,7 @@ export default function AudioPanel() {
               <button
                 key={v.id}
                 type="button"
-                onClick={() => form.set({ voiceId: v.id === form.voiceId ? undefined : v.id })}
+                onClick={() => form.set({ voiceId: v.id })}
                 aria-pressed={v.id === form.voiceId}
                 className={`flex w-20 flex-col items-center gap-1 rounded-xl p-2 text-xs ${v.id === form.voiceId ? 'bg-primary/10 ring-2 ring-primary' : 'border border-border bg-muted/20'}`}
               >
@@ -279,7 +281,7 @@ export default function AudioPanel() {
             </div>
           </div>
         )}
-        {simple && <p className="text-xs text-muted-foreground">Makes 3 takes. Keep the one you like.</p>}
+        {simple && <p className="text-xs text-muted-foreground">{noVoice ?? 'Makes 3 takes. Keep the one you like.'}</p>}
         <Button className="h-11 w-full gap-2 text-sm font-semibold" disabled={!!blocked || busy} title={blocked ?? 'Ctrl Enter'} onClick={() => void generate()}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
           {simple ? 'Generate' : `Generate ${takes} take${takes > 1 ? 's' : ''}`}

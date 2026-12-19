@@ -147,8 +147,9 @@ function withTitles(p: MovieProject, titles: CutTitle[]): MovieProject {
   return { ...p, tracks: tt ? p.tracks.map((t) => (t === tt ? { ...t, clips: all } : t)) : [{ id: crypto.randomUUID(), kind: 'text', clips: all }, ...p.tracks] }
 }
 
-/** A clip with these sound fades (none = the field left out). */
+/** A clip with these sound fades (none = the field left out); one that has them already stays as it is. */
 function withFades(c: MovieClip, fadeIn: number | undefined, fadeOut: number | undefined): MovieClip {
+  if (same(c.fadeInSec ?? 0, fadeIn ?? 0) && same(c.fadeOutSec ?? 0, fadeOut ?? 0)) return c
   const { fadeInSec: _i, fadeOutSec: _o, ...rest } = c // eslint-disable-line @typescript-eslint/no-unused-vars
   return { ...rest, ...(fadeIn ? { fadeInSec: fadeIn } : {}), ...(fadeOut ? { fadeOutSec: fadeOut } : {}) }
 }

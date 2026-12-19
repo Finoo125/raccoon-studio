@@ -13,7 +13,10 @@ import { stepForFile, type EditHistory } from './edit-history'
  */
 export function editVideoJobs(p: VideoGenerationParams, task: VideoEditTask, baseSeed: number, groupId: string): VideoGenerationParams[] {
   const n = task.tool ? 1 : Math.min(MAX_VERSIONS, Math.max(1, p.versions ?? 1))
-  return versionSeeds(baseSeed, n).map((seed) => ({ ...p, seed, seedHunt: false, editGroup: groupId, editFrom: p.editSource }))
+  // Without the key, not just empty: Regenerate lays a job over the form, whose words for other tasks must survive it.
+  const own = { ...p }
+  delete own.editWords
+  return versionSeeds(baseSeed, n).map((seed) => ({ ...own, seed, seedHunt: false, editGroup: groupId, editFrom: p.editSource }))
 }
 
 /**
