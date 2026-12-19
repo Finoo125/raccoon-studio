@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // The wiki sandbox's build (docs/wiki/README.md: NEXT_DIST_DIR=.next-wiki).
+    ".next-wiki/**",
   ]),
 ]);
 

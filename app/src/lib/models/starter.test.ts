@@ -7,7 +7,7 @@ import {
   starterFor, versionFor, videoFilesFor, videoStarterFor, whyNot, removalPlan, versionOnDiskMb, prismCompactFor, downloadVersion,
 } from './starter'
 import type { Hardware } from '@/lib/hardware'
-import { H3_REF2VA_CKPT, H3_REALISM_LORA, H3_SPARSEREF, H3_PRISM } from '@/lib/workflows/minimax-h3'
+import { H3_REF2VA_CKPT, H3_REALISM_LORA, H3_MATTE_LORA, H3_SPARSEREF, H3_PRISM } from '@/lib/workflows/minimax-h3'
 import { QWEN21_BFS_LORAS, QWEN21_TURBO_UNET } from '@/lib/workflows/qwen21'
 import { IMAGE_PRESETS } from './image-presets'
 import { MOSS_EDIT_LORA } from '@/lib/workflows/moss'
@@ -258,8 +258,9 @@ describe('installed, sizes and removal', () => {
   })
   it('every H3 package brings the realism adapter along, optional so it never blocks "installed"', () => {
     for (const id of ['h3-hybrid', 'h3-eros']) {
-      const realism = m(id).versions[0].files.find((f) => f.name === H3_REALISM_LORA)
-      expect(realism?.optional).toBe(true)
+      for (const lora of [H3_REALISM_LORA, H3_MATTE_LORA]) {
+        expect(m(id).versions[0].files.find((f) => f.name === lora)?.optional).toBe(true)
+      }
       expect(isInstalled(m(id), new Set(names(id, { optional: false })))).toBe(true)
     }
   })

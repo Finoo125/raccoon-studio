@@ -29,6 +29,24 @@ describe('the generation websocket handlers', () => {
     expect(job('p1').outputImages?.[0]).toContain('a.png')
   })
 
+  it('finishes an audio job on its SaveAudio output, without touching the canvas', async () => {
+    const { useStudioStore } = await import('@/lib/generation/studio-store')
+    useStudioStore.getState().setActiveImage('before.png')
+    useQueueStore.getState().addJob('a1', 'voxcpm2', 'VoxCPM2', 'Hi.', {} as never, 'audio')
+    onComfyMessage({ type: 'executed', data: { prompt_id: 'a1', node: 'a:save',
+      output: { audio: [{ filename: 't_00001_.flac', subfolder: 'audio/GenerateAudio/2026-12-01', type: 'output' }] } } } as WSMessage)
+    expect(job('a1').status).toBe('done')
+    expect(job('a1').outputImages[0]).toContain('t_00001_.flac')
+    expect(useStudioStore.getState().activeImageUrl).toBe('before.png')
+  })
+
+  it('does not finish an image job on an audio output', () => {
+    add('p1')
+    onComfyMessage({ type: 'executed', data: { prompt_id: 'p1', node: 'x',
+      output: { audio: [{ filename: 't.flac', subfolder: '', type: 'output' }] } } } as WSMessage)
+    expect(job('p1').status).not.toBe('done')
+  })
+
   it('still marks a job running on execution_start', () => {
     add('p1')
     onComfyMessage({ type: 'execution_start', data: { prompt_id: 'p1' } } as WSMessage)

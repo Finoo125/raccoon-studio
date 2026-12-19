@@ -54,7 +54,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
       const v = req.headers.get(h)
       if (v) up[h] = v
     }
-    const res = await fetch(target, { cache: 'no-store', headers: up })
+    // The client's own abort signal: a player that goes away must not leave its fetch to ComfyUI open
+    // (on Windows ComfyUI sends two files at a time; two leftovers stall every other /view request).
+    const res = await fetch(target, { cache: 'no-store', headers: up, signal: req.signal })
     const ms = Date.now() - started
     // Health polling is high-frequency — keep it at debug to avoid drowning the log.
     log(res.ok ? (category === 'status' ? 'debug' : 'info') : 'warn', category,
@@ -73,6 +75,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
     // reply keeps the exact length its Content-Range promised.
     return new NextResponse(res.body, { status: res.status, headers })
   } catch (e) {
+    // The client gave up (a player seeking, a closed tab): nobody is left to answer, and it is no error.
+    if ((e as { name?: string } | null)?.name === 'AbortError') {
+      log('debug', category, `GET ${pathStr} given up by the client`)
+      return new NextResponse(null, { status: 499 })
+    }
     log('error', category, `GET ${pathStr} failed: ${String(e)}`)
     return NextResponse.json({ error: 'ComfyUI unreachable', detail: String(e) }, { status: 502 })
   }
@@ -95,6 +102,27 @@ async function forwardBodyMethod(
   const pathStr = path.join('/')
   const target = `${getComfyUIBase()}/${pathStr}`
   const category = categorize(pathStr)
+  // ponytail: ComfyUI's own upload handler still reads the file into its memory once (server.py image_upload); 8 GB is the ceiling, raise it with a streaming route of our own if clips get bigger.
+  // A clip upload is streamed through: buffering it here would hold the whole file in the app's memory.
+  if (method === 'POST' && pathStr === 'upload/image') {
+    const started = Date.now()
+    try {
+      // fetch refuses `Expect: 100-continue` (curl sends it on big bodies), and frames the stream itself.
+      const headers = forwardHeaders(req)
+      for (const k of Object.keys(headers)) if (['expect', 'transfer-encoding'].includes(k.toLowerCase())) delete headers[k]
+      // undici clones (tees) a streamed body unless redirect is 'error' and window is null - the unread branch would hold the whole clip.
+      const res = await fetch(target, { method, headers, body: req.body, duplex: 'half', redirect: 'error', window: null } as RequestInit)
+      const resBody = await res.arrayBuffer()
+      log(res.ok ? 'info' : 'warn', category, `${method} ${pathStr} → ${res.status} (${Date.now() - started}ms, streamed)`)
+      return new NextResponse(resBody, {
+        status: res.status,
+        headers: { 'Content-Type': res.headers.get('Content-Type') ?? 'application/json' },
+      })
+    } catch (e) {
+      log('error', category, `${method} ${pathStr} failed: ${String(e)} ${String((e as { cause?: unknown }).cause ?? '')}`)
+      return NextResponse.json({ error: 'ComfyUI unreachable', detail: String(e) }, { status: 502 })
+    }
+  }
   const body = await req.arrayBuffer()
   const locked = await videoWriterRefusal(pathStr, body, isFeatureUnlocked)
   if (locked) return locked

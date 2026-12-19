@@ -59,7 +59,7 @@ function Invoke-Start {
   }
   Start-Process -FilePath (Join-Path $env:RACCOON_ROOT 'start-comfyui.bat') -WindowStyle Hidden
   Emit-Progress 2 3 'Starting web app'
-  Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','npm','run','dev' -WorkingDirectory (Join-Path $env:RACCOON_ROOT 'app') -WindowStyle Hidden
+  Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','npm','run','studio' -WorkingDirectory (Join-Path $env:RACCOON_ROOT 'app') -WindowStyle Hidden
   $n=0; while (-not (Test-Running) -and $n -lt 60) { Start-Sleep 1; $n++ }
   if (-not (Test-Running)) { Emit-Fail 'start' "Services did not become healthy after 60s - check logs"; exit 1 }
   Emit-Progress 3 3 "Ready at $($env:HEALTH_URL)"; Emit-Done 'start'
@@ -172,11 +172,12 @@ switch ($Verb) {
   'status'       { Get-RsStatus }
   'check-update' { Get-UpdateState }
   'sage-status'  { Get-SageState }
+  'sage-default' { if (Test-SageCard) { 'yes' } else { 'no' } }
   'start'        { Invoke-Start }
   'stop'         { Invoke-Stop }
   'update'       { Invoke-Update }
   'install'      { Invoke-Install }
   'install-sage' { Invoke-InstallSage }
   'remove-sage'  { Invoke-RemoveSage }
-  default        { [Console]::Error.WriteLine('usage: engine.ps1 {install|install-sage|remove-sage|start|stop|update|status|check-update|sage-status} [-DryRun]'); exit 2 }
+  default        { [Console]::Error.WriteLine('usage: engine.ps1 {install|install-sage|remove-sage|start|stop|update|status|check-update|sage-status|sage-default} [-DryRun]'); exit 2 }
 }

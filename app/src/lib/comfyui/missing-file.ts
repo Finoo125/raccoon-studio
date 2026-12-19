@@ -31,6 +31,18 @@ export function missingFilesMessage(files: string[]): string {
     : `${files.length} model files aren't downloaded: ${files.join(', ')}. Download them on the Models page, or open Start here.`
 }
 
+/** A RefMod chosen on a page opened before it was deleted: ComfyUI's `value_not_in_list` on `refmod`, in words. */
+export function goneRefModMessage(nodeErrors: Record<string, ComfyNodeError> | undefined): string | null {
+  for (const node of Object.values(nodeErrors ?? {})) {
+    for (const e of node.errors ?? []) {
+      if (e.type === 'value_not_in_list' && e.extra_info?.input_name === 'refmod') {
+        return `RefMod "${String(e.extra_info.received_value)}" is no longer saved. Reload the page and pick another under Render → RefMod, or create it again under Tools.`
+      }
+    }
+  }
+  return null
+}
+
 /** `node_errors` from a rejected /prompt response body; undefined when the body is not ComfyUI's JSON. */
 export function nodeErrorsOf(body: string): Record<string, ComfyNodeError> | undefined {
   try {

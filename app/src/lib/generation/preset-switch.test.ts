@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { switchPresetParams } from './preset-switch'
+import { nativeSizeUpgrade, switchPresetParams } from './preset-switch'
 import { workflows } from '@/lib/workflows'
 import type { GenerationParams } from '@/types/workflow'
 import { QWEN21_SHEET_PROMPT } from '@/lib/workflows/qwen21'
@@ -44,8 +44,8 @@ describe('switchPresetParams', () => {
       tiledVaeDecode: true, jobCount: 3, detailer: false, cfg: 4.5,
       loras: [{ name: 'anima-style.safetensors', strength: 0.8 }],
     } as GenerationParams
-    const p = switchPresetParams(saved, anima, wf('qwen21-edit'), undefined)
-    expect(p).toMatchObject({ tiledVaeDecode: true, jobCount: 3, detailer: false, cfg: 1, steps: 6, sampler: 'euler' })
+    const p = switchPresetParams(saved, anima, wf('qwen21'), undefined)
+    expect(p).toMatchObject({ tiledVaeDecode: true, jobCount: 3, detailer: false, cfg: 1, steps: 40, sampler: 'euler' })
     // Anima's quality prefix goes, the description stays.
     expect(p.prompt).toBe('a fox')
     // An Anima LoRA cannot load on Qwen: the Edit preset's own (none yet) comes back.
@@ -72,5 +72,17 @@ describe('switchPresetParams', () => {
     const stash = [{ name: 'mine.safetensors', strength: 1 }]
     const saved = { ...wf('anima').defaultParams, prompt: 'x' } as GenerationParams
     expect(switchPresetParams(saved, wf('anima'), wf('qwen21-edit'), stash).loras).toBe(stash)
+  })
+})
+
+describe('nativeSizeUpgrade', () => {
+  const wf = (id: string) => workflows.find((w) => w.id === id)!
+  it('moves a saved 1 MP session on a native-2 MP preset to its 2 MP size and the preset defaults', () => {
+    expect(nativeSizeUpgrade({ width: 832, height: 1216 }, wf('qwen21-turbo'))).toEqual({ width: 1248, height: 1824, upscale: false })
+    expect(nativeSizeUpgrade({ width: 1344, height: 768 }, wf('krea2-turbo'))).toEqual({ width: 2016, height: 1152, upscale: false })
+  })
+  it('leaves 2 MP sizes and 1 MP presets alone', () => {
+    expect(nativeSizeUpgrade({ width: 1248, height: 1824 }, wf('qwen21-turbo'))).toEqual({})
+    expect(nativeSizeUpgrade({ width: 832, height: 1216 }, wf('z-image-turbo'))).toEqual({})
   })
 })

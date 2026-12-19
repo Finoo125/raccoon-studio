@@ -239,6 +239,30 @@ check("[Shot 2] At 00:04.000," in h3_brain.finalize(_CUT.replace("At 00:05.000",
                                                     ref_counts=_START, duration_s=10),
       "'At 04.000,' read as four minutes, not four seconds")
 
+# ── writer_messages / finalize_text: what /rvn/messages and /rvn/finalize serve (Film Studio, 2026-12-10) ──
+# The same messages generate_stream sends, so a writer outside ComfyUI (Claude Code) writes under the same rules.
+_KF2 = {"images": 2, "videos": 0, "audios": 0, "image_roles": ["character", "face"],
+        "keyframes": [{"slot": "start", "at_s": 0}, {"slot": "end", "at_s": 10.04}]}
+_PIC = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg=="
+_WM = dict(video_model="minimax-h3", video_mode="ref2v", duration_s=10, user_intent="Mara reads the letter.",
+           ref_counts=_KF2, image_b64=[_PIC, _PIC], seed=7)
+m = gc.writer_messages(dict(_WM))
+check(m.get("ok") and m.get("need_vision"), "writer_messages: two keyframes open the vision pass")
+check(m.get("system") == gc.writer_messages(dict(_WM)).get("system"), "writer_messages: one seed, one system text")
+check("350-500 words" in (m.get("system") or ""), "writer_messages: not H3's doctrine")
+_parts = (m.get("messages") or [{}])[-1].get("content")
+check(isinstance(_parts, list) and sum(p.get("type") == "image_url" for p in _parts) == 2,
+      "writer_messages: the user message must carry both keyframes")
+check(isinstance(m.get("max_tokens"), int) and m["max_tokens"] > 0, "writer_messages: no max_tokens")
+one = gc.writer_messages(dict(_WM, image_b64=[_PIC]))
+check(not one.get("ok") and "could not be read" in (one.get("error") or ""), "writer_messages: a missing keyframe passed")
+check(not gc.writer_messages(dict(_WM, video_mode="i2v", image_b64="")).get("ok"), "writer_messages: i2v without a picture passed")
+f = gc.finalize_text(dict(text=_CUT.replace("At 00:05.000", "At 04.000,"), video_model="minimax-h3", video_mode="ref2v",
+                          ref_counts=_START, duration_s=10))
+check(f.get("ok") and "[Shot 2] At 00:04.000," in f.get("prompt", ""), "finalize_text: not the doctrine's finalize")
+check(gc.finalize_text(dict(text="", video_model="minimax-h3", video_mode="ref2v", ref_counts=_START, duration_s=10))
+      == {"ok": True, "prompt": ""}, "finalize_text: an empty answer must stay empty")
+
 if fails:
     print(f"FAIL — {len(fails)} problem(s):")
     for f in fails:

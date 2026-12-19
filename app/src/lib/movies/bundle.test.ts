@@ -1,18 +1,22 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import AdmZip from 'adm-zip'
+import crypto from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { MovieProject } from '@/types/movie'
 import { buildBundle, parseBundle, importBundle, BUNDLE_FORMAT_VERSION } from './bundle'
-import { assetsDir, deleteProject, loadProject } from './projects'
+import { assetsDir, createProject, deleteProject, loadProject, projectDir } from './projects'
 
+/** A zip central-directory record's signature. */
+const CEN = Buffer.from([0x50, 0x4b, 0x01, 0x02])
 let tmpDir: string
 let videoPath: string
 const importedIds: string[] = []
 
+/** A v1 document (no version, two video tracks): old bundles must still import. */
 function project(): MovieProject {
-  return {
+  return ({
     id: 'src-project', name: 'Shared movie', createdAt: '2026-06-11T00:00:00.000Z', modifiedAt: '2026-06-11T00:00:00.000Z',
     settings: { width: 1280, height: 720, fps: 24 },
     assets: [
@@ -24,7 +28,7 @@ function project(): MovieProject {
       { id: 't2', kind: 'video', clips: [] },
       { id: 't3', kind: 'audio', clips: [] },
     ],
-  }
+  }) as unknown as MovieProject
 }
 
 beforeAll(() => {
@@ -47,7 +51,8 @@ describe('buildBundle / parseBundle', () => {
     const parsed = parseBundle(buf)
     expect(parsed.manifest.formatVersion).toBe(BUNDLE_FORMAT_VERSION)
     expect(parsed.project.name).toBe('Shared movie')
-    expect(parsed.project.tracks).toHaveLength(3)
+    expect(parsed.project.version).toBe(2)
+    expect(parsed.project.tracks.map((t) => t.kind)).toEqual(['video', 'audio'])
     expect(parsed.media.size).toBe(0)
   })
 
@@ -55,12 +60,30 @@ describe('buildBundle / parseBundle', () => {
     const parsed = parseBundle(buildBundle(project(), true))
     expect(parsed.media.size).toBe(1)
     expect(parsed.media.get('a1')!.filename).toBe('clip.mp4')
-    expect(parsed.media.get('a1')!.data.toString()).toBe('fake-video-bytes')
+    expect(parsed.media.get('a1')!.data().toString()).toBe('fake-video-bytes')
   })
 
   it('rejects garbage and missing entries', () => {
     expect(() => parseBundle(Buffer.from('not a zip'))).toThrow()
     expect(() => parseBundle(buildBundle(project(), false).subarray(0, 10))).toThrow()
+  })
+
+  it('refuses a bundle whose entries claim more than it may unpack, before unpacking any (zip bomb)', () => {
+    const zip = new AdmZip(buildBundle(project(), false))
+    for (let i = 0; i < 5; i++) zip.addFile(`assets/x${i}/big.mp4`, crypto.randomBytes(200))
+    const buf = zip.toBuffer()
+    // Each central-directory record of an asset claims 3.75 GB unpacked (its size field, offset 24).
+    for (let at = buf.indexOf(CEN); at >= 0; at = buf.indexOf(CEN, at + 4)) {
+      if (buf.toString('latin1', at + 46, at + 46 + 7) === 'assets/') buf.writeUInt32LE(0xf0000000, at + 24)
+    }
+    expect(() => parseBundle(buf)).toThrow(/too big to import/)
+    const liar = new AdmZip(buildBundle(project(), false))
+    liar.addFile('assets/x/big.mp4', crypto.randomBytes(200))
+    const lb = liar.toBuffer()
+    for (let at = lb.indexOf(CEN); at >= 0; at = lb.indexOf(CEN, at + 4)) {
+      if (lb.toString('latin1', at + 46, at + 46 + 7) === 'assets/') lb.writeUInt32LE(0, at + 24)
+    }
+    expect(() => parseBundle(lb)).toThrow(/too big to import/)
   })
 
   it('rejects unsupported future format versions', () => {
@@ -78,7 +101,8 @@ describe('importBundle', () => {
     importedIds.push(imported.id)
     expect(imported.id).not.toBe('src-project')
     expect(imported.name).toBe('Shared movie')
-    expect(imported.tracks).toHaveLength(3)
+    expect(imported.version).toBe(2)
+    expect(imported.tracks.map((t) => t.kind)).toEqual(['video', 'audio'])
     const a1 = imported.assets.find((a) => a.id === 'a1')!
     expect(a1.path).not.toBe(videoPath)
     expect(a1.source).toBe('imported')
@@ -87,7 +111,24 @@ describe('importBundle', () => {
     const a2 = imported.assets.find((a) => a.id === 'a2')!
     expect(a2.path).toBe('')
     // persisted on disk and loadable
-    expect(loadProject(imported.id)?.name).toBe('Shared movie')
+    expect(loadProject(imported.id)?.project.name).toBe('Shared movie')
+  })
+
+  it("carries the project's imported LUTs (base names, .cube only), with or without media", () => {
+    const src = createProject('Graded')
+    importedIds.push(src.id)
+    const luts = path.join(projectDir(src.id), 'luts')
+    fs.mkdirSync(luts, { recursive: true })
+    fs.writeFileSync(path.join(luts, 'Film-0123abcd.cube'), 'LUT_3D_SIZE 2\n')
+    fs.writeFileSync(path.join(luts, 'notes.txt'), 'not a LUT')
+    const zip = new AdmZip(buildBundle(src, false))
+    zip.addFile('luts/../../escape.cube', Buffer.from('x'))
+    const imported = importBundle(zip.toBuffer())
+    importedIds.push(imported.id)
+    const got = path.join(projectDir(imported.id), 'luts')
+    expect(fs.readdirSync(got)).toEqual(['Film-0123abcd.cube'])
+    expect(fs.readFileSync(path.join(got, 'Film-0123abcd.cube'), 'utf8')).toBe('LUT_3D_SIZE 2\n')
+    expect(fs.existsSync(path.join(projectDir(imported.id), '..', 'escape.cube'))).toBe(false)
   })
 
   it('imports twice as two distinct projects', () => {

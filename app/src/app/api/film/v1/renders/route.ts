@@ -1,14 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getComfyUIBase } from '@/lib/comfyui/server-state'
-import { minimaxH3Workflow } from '@/lib/workflows/minimax-h3'
+import { minimaxH3Workflow, h3EditFrames } from '@/lib/workflows/minimax-h3'
 import { editBlockReason } from '@/lib/video/edit-source'
 import { probeEditSource } from '@/lib/video/probe-source'
 import { filmRenderParams, FILM_API_VERSION } from '@/lib/film/render-request'
 import { loaderFiles } from '@/lib/film/graph'
-import { submitFilmJob } from '@/lib/film/jobs'
-import { COMFY_READ_TIMEOUT_MS } from '@/lib/film/installed'
-import { comboOptions } from '@/lib/models/installed'
-import { prismCompactListed } from '@/lib/models/starter'
+import { filmDeps, submitFilmJob } from '@/lib/film/jobs'
+import { prismCompactNow } from '@/lib/film/installed'
 
 /**
  * One H3 render for a film: text, start/end frame, references with roles,
@@ -39,18 +37,16 @@ export async function POST(req: NextRequest) {
         ? NextResponse.json({ error: `Could not read the clip: ${(e as Error).message}` }, { status: 400 })
         : NextResponse.json({ error: 'ComfyUI is not reachable' }, { status: 502 })
     }
+    // The app's own message names its Cut task, which Film Studio does not have.
+    const frames = params.editSourceFrames ?? 0
+    if (frames && h3EditFrames(frames) === null) {
+      return NextResponse.json({ error: `This clip is ${(frames / 24).toFixed(1)} s; an edit takes up to 15 s. Trim it first.` }, { status: 400 })
+    }
     const blocked = editBlockReason(params)
     if (blocked) return NextResponse.json({ error: blocked }, { status: 400 })
   }
 
-  if (params.h3Checkpoint === 'prism') {
-    // Setup downloads only PRISM's W6A8 file on 12–16 GB cards: render it when it is the one ComfyUI lists.
-    // Unreadable list → int8, and the submit below reports ComfyUI's state.
-    const unets = await fetch(`${getComfyUIBase()}/object_info/UNETLoader`, { cache: 'no-store', signal: AbortSignal.timeout(COMFY_READ_TIMEOUT_MS) })
-      .then(async (r) => comboOptions(await r.json(), 'UNETLoader', 'unet_name'))
-      .catch(() => [])
-    params.prismCompact = prismCompactListed(new Set(unets))
-  }
+  if (params.h3Checkpoint === 'prism') params.prismCompact = await prismCompactNow(getComfyUIBase())
 
   let graph
   try {
@@ -60,7 +56,7 @@ export async function POST(req: NextRequest) {
   }
   const r = await submitFilmJob('render', graph, {
     api: FILM_API_VERSION, kind: 'render', request: body, seed: params.seed, models: loaderFiles(graph),
-  })
+  }, filmDeps(req.signal))
   if ('job' in r) return NextResponse.json({ job: r.job }, { status: 201 })
   return NextResponse.json({ error: r.error, ...(r.missing ? { missing: r.missing } : {}) }, { status: r.status })
 }

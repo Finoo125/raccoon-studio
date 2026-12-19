@@ -1,21 +1,28 @@
 'use client'
 
-import { Fragment, useState } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { ChevronRight, Redo2, Undo2, ImageOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useEditHistory } from '@/lib/generation/edit-history'
-import { inputViewUrl } from '@/lib/generation/upload'
+import type { EditHistory, EditStep } from '@/lib/generation/edit-history'
+
+/** The box a step's thumbnail fills, ringed when it is the current step. */
+export const stepThumbClass = (current: boolean) => `h-[76px] w-[52px] rounded-md object-cover ${current ? 'ring-2 ring-primary' : 'ring-1 ring-border'}`
 
 /**
- * Edit Image's History: every kept step of the picture being edited, oldest
- * first. Clicking a step makes it picture 1 again; undo/redo walk the list.
- * Thumbnails are the step files themselves (ComfyUI's input folder has no thumbs).
+ * The History of Edit Image and Edit Video: every kept step of what is being edited, oldest
+ * first. Clicking a step makes it the thing to edit again; undo/redo walk the list. Each page
+ * hands over its own store and how a step's thumbnail is drawn (a picture, a clip's frame).
  */
-export default function EditHistoryStrip() {
-  const history = useEditHistory((s) => s.history)
-  const back = useEditHistory((s) => s.back)
-  const forward = useEditHistory((s) => s.forward)
-  const goTo = useEditHistory((s) => s.goTo)
+export default function EditHistoryStrip({ history, onBack: back, onForward: forward, onGoTo: goTo, thumb, goneTitle }: {
+  history: EditHistory
+  onBack(): void
+  onForward(): void
+  onGoTo(id: string): void
+  /** The step's thumbnail; it calls `onBroken` when its file cannot be shown. */
+  thumb(step: EditStep, state: { current: boolean; onBroken(): void }): ReactNode
+  /** What a step whose file is gone says. */
+  goneTitle: string
+}) {
   const [broken, setBroken] = useState<string[]>([])
   if (history.steps.length === 0) return null
   const at = history.steps.findIndex((s) => s.id === history.currentId)
@@ -48,19 +55,10 @@ export default function EditHistoryStrip() {
                 className={`flex w-[92px] shrink-0 flex-col items-center gap-1 text-[11px] leading-tight ${current ? 'font-bold text-primary' : 'font-semibold text-muted-foreground hover:text-foreground'}`}
               >
                 {broken.includes(step.file) ? (
-                  <span className="flex h-[76px] w-[52px] items-center justify-center rounded-md border border-dashed border-border" title="This picture is no longer in ComfyUI's input folder">
+                  <span className="flex h-[76px] w-[52px] items-center justify-center rounded-md border border-dashed border-border" title={goneTitle}>
                     <ImageOff className="h-4 w-4" />
                   </span>
-                ) : (
-                  // eslint-disable-next-line @next/next/no-img-element -- ComfyUI input file
-                  <img
-                    src={inputViewUrl(step.file)}
-                    alt=""
-                    loading="lazy"
-                    onError={() => setBroken((b) => [...b, step.file])}
-                    className={`h-[76px] w-[52px] rounded-md object-cover ${current ? 'ring-2 ring-primary' : 'ring-1 ring-border'}`}
-                  />
-                )}
+                ) : thumb(step, { current, onBroken: () => setBroken((b) => [...b, step.file]) })}
                 <span className="line-clamp-1 w-full text-center">{i === 0 ? step.label : `${i} · ${step.label}`}</span>
               </button>
             </Fragment>

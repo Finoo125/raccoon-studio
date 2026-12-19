@@ -5,7 +5,7 @@ import { selectedLoras, prependLoraChain } from './lora-chain'
 import { appendFaceDetailer } from './face-detailer'
 import { appendFaceSwap } from './face-swap'
 import { appendFilmGrain } from './film-grain'
-import { appendHiresFix } from './hires-fix'
+import { appendHiresFix, NATIVE_2MP_RATIOS } from './hires-fix'
 import { appendImg2Img } from './img2img'
 import { appendZImageControlNet, QWEN21_FUN_MODEL } from './zimage-controlnet'
 
@@ -59,11 +59,17 @@ import { appendZImageControlNet, QWEN21_FUN_MODEL } from './zimage-controlnet'
 export const QWEN21_BASE_UNET = 'qwen_image_2.1_int8_convrot.safetensors'
 
 /**
- * The Turbo preset's model: Viggle's distillation merged into the weights.
- * Chosen by the live comparison in `qwen21-turbo-pick.live.test.ts`
- * (spec: "Picking the Turbo").
+ * The Turbo preset's model: Qwen's own 8-step distillation (Comfy-Org, 2026-10-09), which replaced Viggle's v0.3
+ * merge on 2026-12-04 (`sampling-ab.live.test.ts`, blocks qwen/qnative): same speed, edits that keep what the
+ * instruction did not name (Viggle dropped a sports bra in "change her clothes"), and more coherent bodies at 2 MP.
  */
-export const QWEN21_TURBO_UNET = 'Qwen-Image-2.1-viggle-turbo-v0.3-6step-int8_convrot.safetensors'
+export const QWEN21_TURBO_UNET = 'qwen_image_2.1_turbo_int8_convrot.safetensors'
+
+/**
+ * Its schedule, verbatim from ComfyUI's own `image_qwen_image_2_1_turbo_t2i` template: the distillation was trained
+ * on these timesteps, so it runs on ManualSigmas, never a KSampler scheduler.
+ */
+export const QWEN21_TURBO_SIGMAS = [1, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0]
 
 /**
  * Shown on every Qwen preset and Models card: the family shipped (owner,
@@ -111,27 +117,7 @@ export const QWEN21_BFS_PROMPT = 'head_swap: start with <image1> as the base ima
  * every person; four views 0.742, a 1344×768 canvas 0.690 / 0.651. A portrait
  * picture 1 gives each view 1248 px of height against the wide canvas's 768.
  */
-export const QWEN21_SHEET_PROMPT = 'character reference sheet of the person in picture 1: three full-body views side by side, front, side and back, the same face, hair and outfit in every view, neutral standing pose, identical scale and lighting, plain light grey background, sharp details'
-
-/**
- * Viggle v0.3's raw student nodes, from their `viggle_turbo.py`
- * (`ViggleTurboSigmas`). The distillation was trained on these timesteps; a
- * KSampler scheduler spreading 6 steps its own way samples it off them.
- */
-const VIGGLE_NODES = [1, 0.9375, 0.875, 0.75, 0.5, 0.25]
-
-/**
- * Viggle's schedule for a canvas: diffusers' dynamic exponential shift with μ
- * from the token count (one token per 16×16 pixels), then a final 0. It moves
- * with resolution, which ComfyUI's fixed per-model shift cannot express — hence
- * ManualSigmas rather than a scheduler.
- */
-export function viggleSigmas(width: number, height: number): number[] {
-  const tokens = Math.round(width / 16) * Math.round(height / 16)
-  const mu = 0.5 + ((0.9 - 0.5) * (tokens - 256)) / (8192 - 256)
-  const e = Math.exp(mu)
-  return [...VIGGLE_NODES.map((t) => e / (e + (1 / t - 1))), 0]
-}
+export const QWEN21_SHEET_PROMPT = 'character reference sheet of the person in picture 1: three full-body views side by side, front, side and back, the same face, hair and outfit in every view, neutral standing pose, identical scale and lighting, soft even diffused light, matte natural skin, plain light grey background, sharp details'
 
 /**
  * Qwen's own prompt enhancer: a Qwen3.5-9B finetune for text-to-image, 9.5 GB,
@@ -212,8 +198,18 @@ interface Qwen21Variant {
    * the same tail of the schedule, so 12 refine the same range more coarsely.
    */
   refineSteps?: number
-  /** The distilled schedule for a canvas. Absent ⇒ KSampler's own (euler / simple). */
-  sigmas?: (width: number, height: number) => number[]
+  /** The distilled schedule. Absent ⇒ KSampler's own (euler / simple). */
+  sigmas?: number[]
+  /**
+   * HiRes defaults off: on the distilled Turbo it crackled the skin on the stock schedule and airbrushed it on the
+   * distilled tail (2026-12-04, block qfix). The Turbo renders its ~2 MP natively instead; the Edit canvas stays picture
+   * 1's ~1 MP, the size every edit measurement used. The detailer stays ON although it crackles too: a Qwen render
+   * without it poisoned the NEXT Krea2 detailer render (noise / black until restart) in 9/9 fresh-process rounds,
+   * 3/3 clean with it, `/free` no help (2026-12-05, sampling-defaults live harness).
+   */
+  noHires?: boolean
+  /** The size ladder. Absent ⇒ the shared 1 MP one. */
+  ratios?: AspectRatio[]
   /** The Edit preset: reads `qwenReferences` and the chips, no base image, no ControlNet. */
   edit?: boolean
 }
@@ -225,12 +221,12 @@ interface Qwen21Variant {
  * earlier passes (LoRAs, ControlNet, references, a base image) already wired in.
  *
  * A base-image mode left a denoise below 1 on the KSampler: core
- * SplitSigmasDenoise keeps the schedule's last round(6 × denoise) steps, so the
- * student still samples its own timesteps. The KSampler it replaces spread 6
+ * SplitSigmasDenoise keeps the schedule's last round(8 × denoise) steps, so the
+ * student still samples its own timesteps. The KSampler it replaces spread the
  * steps over a stock tail and over-cooked every Turbo base-image render
  * (qwen21-basemodes.live.test.ts, 2026-10-02: img2img p99 detail 178 vs 119
  * here, inpaint crusted the skin and ignored the edit).
- * ponytail: the Strength slider moves in sixths here, and a cut starts at a
+ * ponytail: the Strength slider moves in eighths here, and a cut starts at a
  * higher sigma than a KSampler denoise of the same number — the inpaint edit
  * landed where the base's own KSampler did not. Re-tune if Strength feels off.
  */
@@ -313,12 +309,12 @@ function qwen21Preset(v: Qwen21Variant): WorkflowDefinition {
     distilledSchedule: v.sigmas ? true : undefined,
     referenceSlots: v.edit ? QWEN21_EDIT_SLOTS : undefined,
     editTasks: v.edit ? ['sheet', 'bfs'] : undefined,
-    aspectRatios: QWEN21_RATIOS,
+    aspectRatios: v.ratios ?? QWEN21_RATIOS,
     defaultParams: {
-      width: 832,
-      height: 1216,
+      width: (v.ratios ?? QWEN21_RATIOS)[0].width,
+      height: (v.ratios ?? QWEN21_RATIOS)[0].height,
       seed: -1,
-      upscale: true,
+      upscale: !v.noHires,
       // Off by default: the enhancer rewrites what the user typed, so it is
       // opt-in, as on Krea2 and Ernie.
       promptEnhancer: false,
@@ -419,13 +415,9 @@ function qwen21Preset(v: Qwen21Variant): WorkflowDefinition {
       // Turbo pick, so only the sampler and CFG are the user's here
       // (expert-sampler.ts rewrites only KSamplers, so it leaves this one alone).
       if (v.sigmas) {
-        // With pictures the canvas is picture 1 at ~1024² of area.
-        // ponytail: a base image's own size is unknown here, so its μ comes
-        // from the form's canvas — μ moves ~0.1 across the 1 MP ladder.
-        const [w, h] = refs.length > 0 ? [1024, 1024] : [params.width, params.height]
         const expert = params.expertMode === true
         applyDistilledSchedule(
-          wf, v.sigmas(w, h), seed,
+          wf, v.sigmas, seed,
           (expert && params.sampler) || 'euler',
           expert ? params.cfg ?? 1 : 1,
         )
@@ -451,11 +443,11 @@ function qwen21Preset(v: Qwen21Variant): WorkflowDefinition {
         })
       }
 
-      // Forced on whenever a swap is active: without a detailer in the graph,
-      // Krea2 returned black frames after the first swap of a session, and the
-      // order (detailer, then swap) is what keeps the swapped identity. See
-      // krea2.ts and swap-detailer-order.test.ts.
-      if (params.detailer !== false || faceSwapActive) {
+      // Turbo and Base: always on, `detailer: false` ignored: a Qwen render without it poisoned the NEXT Krea2
+      // detailer render (noise / black until restart) in 9/9 fresh-process rounds, 3/3 clean with it (see `noHires`
+      // above). The form shows it locked on. The Edit preset honours the switch (owner 2026-12-09), on by default,
+      // EVEN with a swap, unlike every other family (krea2.ts, swap-detailer-order.test.ts): untested on Qwen.
+      if (!v.edit || params.detailer !== false) {
         appendFaceDetailer(wf, {
           saveNodeId: 'q:save',
           model: ['q:loras', 0],
@@ -488,10 +480,12 @@ function qwen21Preset(v: Qwen21Variant): WorkflowDefinition {
 export const qwen21TurboWorkflow = qwen21Preset({
   id: 'qwen21-turbo',
   name: 'Qwen-Image 2.1 Turbo',
-  description: `Fast 6-step Qwen-Image 2.1 — the everyday model. ${QWEN21_EXPERIMENTAL}`,
+  description: `Fast 8-step Qwen-Image 2.1 — the everyday model, rendered natively at ~2 MP. ${QWEN21_EXPERIMENTAL}`,
   unet: QWEN21_TURBO_UNET,
-  steps: 6,
-  sigmas: viggleSigmas,
+  steps: 8,
+  sigmas: QWEN21_TURBO_SIGMAS,
+  noHires: true,
+  ratios: NATIVE_2MP_RATIOS,
 })
 
 export const qwen21BaseWorkflow = qwen21Preset({
@@ -514,8 +508,9 @@ export const qwen21EditWorkflow = qwen21Preset({
   name: 'Qwen-Image 2.1 Edit',
   description: `Edit by instruction: references, head swap, character sheets. ${QWEN21_EXPERIMENTAL}`,
   unet: QWEN21_TURBO_UNET,
-  steps: 6,
-  sigmas: viggleSigmas,
+  steps: 8,
+  sigmas: QWEN21_TURBO_SIGMAS,
+  noHires: true,
   edit: true,
 })
 
@@ -572,11 +567,9 @@ export function editUploadName(): string {
  * instruction starts fresh: a `?workflow=` link skips the session restore, so
  * the prompt then holds the first preset's default, junk as an instruction.
  */
-export function qwen21EditLinkPatch(picture: string, sheet: boolean): Pick<GenerationParams, 'qwenReferences' | 'editChip' | 'editTask' | 'prompt'> {
-  // The task writes the sheet's instruction (edit-tasks.ts); the box keeps only the user's words.
-  return sheet
-    ? { qwenReferences: [picture], editChip: 'sheet', editTask: 'sheet', prompt: '' }
-    : { qwenReferences: [picture], editChip: undefined, editTask: 'change', prompt: '' }
+export function qwen21EditLinkPatch(picture: string, task: NonNullable<GenerationParams['editTask']> = 'change'): Pick<GenerationParams, 'qwenReferences' | 'editChip' | 'editTask' | 'prompt'> {
+  // The task writes its instruction (edit-tasks.ts); the box keeps only the user's words. Only the sheet carries a chip.
+  return { qwenReferences: [picture], editChip: task === 'sheet' ? 'sheet' : undefined, editTask: task, prompt: '' }
 }
 
 

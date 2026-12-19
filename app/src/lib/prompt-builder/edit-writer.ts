@@ -30,6 +30,13 @@ const SYSTEM: Record<H3EditKind, string> = {
     'The new person is always an adult.',
     ONLY,
   ].join(' '),
+  person: [
+    'You write descriptions for an AI video editor that swaps the whole person for a new one.',
+    'The user gives a rough wish. Write one line of comma-separated words describing the new person from head to toe: ' +
+      'start with woman or man, then hair, face, build, clothing and shoes. Nothing about the setting or motion.',
+    'The new person is always an adult.',
+    ONLY,
+  ].join(' '),
 }
 
 export function buildEditMessages(kind: H3EditKind, idea: string, current: string, frameB64?: string): ChatMessage[] {

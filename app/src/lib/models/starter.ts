@@ -12,7 +12,7 @@
  */
 import type { Hardware } from '@/lib/hardware'
 import type { H3CheckpointId } from '@/types/video-workflow'
-import { H3_EROS, H3_HYBRID, H3_SPARSEREF, H3_PRISM, H3_REF2VA_CKPT, H3_REALISM_LORA } from '@/lib/workflows/minimax-h3'
+import { H3_EROS, H3_HYBRID, H3_SPARSEREF, H3_PRISM, H3_REF2VA_CKPT, H3_REALISM_LORA, H3_MATTE_LORA } from '@/lib/workflows/minimax-h3'
 import { QWEN21_BFS_LORAS, qwen21BfsUrl } from '@/lib/workflows/qwen21'
 import { MOSS_EDIT_LORA } from '@/lib/workflows/moss'
 import { IMAGE_PRESETS } from './image-presets'
@@ -81,7 +81,8 @@ const H3_SHARED = [
  * the form turns it on by default once it is on disk, and the 2026-10-14 skin test made it the one lever against
  * oily, plastic H3 skin.
  */
-const H3_REALISM_FILE: StarterFile = { ...fromAssets(MINIMAX_H3_ASSETS, [H3_REALISM_LORA])[0], optional: true }
+// The Matte skin LoRA rides along the same way (2026-12-03 oily-skin test).
+const H3_REALISM_FILE: StarterFile[] = fromAssets(MINIMAX_H3_ASSETS, [H3_REALISM_LORA, H3_MATTE_LORA]).map((f) => ({ ...f, optional: true }))
 /** What LTX 2.3 cannot render without; FaceID, the IC-LoRAs and the style LoRA are optional. */
 const LTX_REQUIRED = [
   'ltx2310eros1.4.safetensors',
@@ -130,15 +131,15 @@ export const STARTER_MODELS: StarterModel[] = [
   // RTX 30-series or newer (`ampere`): AMD and older NVIDIA cards would fall back to slow eager math, so they are not offered it.
   { id: 'h3-prism', group: 'video', name: 'MiniMax H3 PRISM', blurb: 'Video with sound, uncensored. The sharpest detail and the most lifelike skin.',
     versions: [
-      { minVramGb: 24, files: [...fromAssets(MINIMAX_H3_ASSETS, [H3_PRISM.ckpt, ...H3_SHARED]), H3_REALISM_FILE] },
-      { minVramGb: 12, ampere: true, files: [...fromAssets(MINIMAX_H3_ASSETS, [H3_PRISM.compactCkpt, ...H3_SHARED]), H3_REALISM_FILE] },
+      { minVramGb: 24, files: [...fromAssets(MINIMAX_H3_ASSETS, [H3_PRISM.ckpt, ...H3_SHARED]), ...H3_REALISM_FILE] },
+      { minVramGb: 12, ampere: true, files: [...fromAssets(MINIMAX_H3_ASSETS, [H3_PRISM.compactCkpt, ...H3_SHARED]), ...H3_REALISM_FILE] },
     ],
     minRamGb: 32, recommend: { fromGb: 24 }, opens: { page: 'video', workflow: 'minimax-h3', h3Checkpoint: 'prism' } },
   { id: 'h3-hybrid', group: 'video', name: 'MiniMax H3 Hybrid', blurb: 'Video with sound. The steadiest motion and the richest stereo.',
-    versions: [{ minVramGb: 24, files: [...fromAssets(MINIMAX_H3_ASSETS, [H3_HYBRID.ckpt, ...H3_SHARED]), H3_REALISM_FILE] }],
+    versions: [{ minVramGb: 24, files: [...fromAssets(MINIMAX_H3_ASSETS, [H3_HYBRID.ckpt, ...H3_SHARED]), ...H3_REALISM_FILE] }],
     minRamGb: 32, opens: { page: 'video', workflow: 'minimax-h3', h3Checkpoint: 'hybrid' } },
   { id: 'h3-eros', group: 'video', name: 'MiniMax H3 10Eros Max', blurb: 'Video with sound, uncensored, and about a quarter faster than Hybrid.',
-    versions: [{ minVramGb: 24, files: [...fromAssets(MINIMAX_H3_ASSETS, [H3_EROS.ckpt, ...H3_SHARED]), H3_REALISM_FILE] }],
+    versions: [{ minVramGb: 24, files: [...fromAssets(MINIMAX_H3_ASSETS, [H3_EROS.ckpt, ...H3_SHARED]), ...H3_REALISM_FILE] }],
     minRamGb: 32, opens: { page: 'video', workflow: 'minimax-h3', h3Checkpoint: 'eros' } },
   { id: 'ltx23', group: 'video', name: 'LTX 2.3', blurb: 'Video with sound from another model family, with its own look. Also runs on 16 GB cards.',
     versions: [{ minVramGb: 16, files: fromAssets(LTX23_ASSETS, LTX_REQUIRED) }],
@@ -250,7 +251,7 @@ export function removalPlan(m: StarterModel, onDisk: Set<string>, keep: readonly
       .flatMap((p) => p.files),
     // stock H3 (and ref2va, which reference mode loads) is no starter model but needs the same encoder and VAEs,
     // and its form uses the realism adapter the H3 packages bring along
-    ...([H3_STOCK_CKPT, H3_REF2VA_CKPT].some((c) => onDisk.has(c)) ? [...H3_SHARED, H3_REALISM_LORA].map((name) => ({ name })) : []),
+    ...([H3_STOCK_CKPT, H3_REF2VA_CKPT].some((c) => onDisk.has(c)) ? [...H3_SHARED, H3_REALISM_LORA, H3_MATTE_LORA].map((name) => ({ name })) : []),
   ]
   const needed = new Set([...others.map((f) => f.name), ...keep])
   const out: StarterFile[] = []

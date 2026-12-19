@@ -1,3 +1,5 @@
+import { fileInstalled } from './installed'
+
 /**
  * Source-of-truth catalog of the model files the bundled LTX 2.3 video workflow
  * (`app/workflows/LTX23.json`) references. The Models page surfaces these with
@@ -164,15 +166,7 @@ export const IC_LORAS: { name: string; label: string }[] = [
   { name: 'ltx-2.3-22b-ic-lora-ingredients-0.9.safetensors', label: 'Ingredients' },
 ]
 
-/**
- * True when ComfyUI lists `name` among the available model files. ComfyUI may
- * report a file under a subfolder (e.g. `sub/foo.safetensors`), so a trailing
- * basename match counts too.
- */
+/** `fileInstalled` for a Set: a file in a subfolder counts (`sub/x`, `sub\x` on Windows). */
 export function assetInstalled(name: string, available: Set<string>): boolean {
-  if (available.has(name)) return true
-  for (const a of available) {
-    if (a.endsWith('/' + name)) return true
-  }
-  return false
+  return available.has(name) || fileInstalled(name, [...available])
 }

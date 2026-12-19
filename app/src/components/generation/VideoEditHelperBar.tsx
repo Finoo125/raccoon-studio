@@ -36,6 +36,11 @@ const KIND: Record<H3EditKind, { label: string; wish: string; draft: string }> =
     wish: 'e.g. a woman in her fifties with short silver hair',
     draft: 'woman, fifties, oval face, blue-grey eyes, short silver pixie cut',
   },
+  person: {
+    label: 'Swap person',
+    wish: 'e.g. a tall woman with platinum hair in a black bikini',
+    draft: 'woman, long platinum blonde hair, oval face, athletic build, black bikini, barefoot',
+  },
 }
 
 /**

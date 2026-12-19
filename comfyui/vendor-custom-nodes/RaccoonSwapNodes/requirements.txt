@@ -7,10 +7,19 @@
 # as non-fatal), onnx was never installed and this pack died on import — taking
 # pixel-boost swap with it, reported as an unrelated "No module named 'analyzer'".
 #
-# numpy / torch / opencv come with ComfyUI itself, so they stay out of here.
+# numpy / torch come with ComfyUI itself, so they stay out of here. OpenCV (cv2) does
+# NOT - core ComfyUI does not ship it - but every install pins packs that bring it
+# (VideoHelperSuite, Impact Pack, KJNodes, controlnet_aux, ReActor). Not declared here
+# on purpose: those packs already pull in opencv-python and opencv-python-headless, and
+# naming one more variant here would only add another install that fights them.
 onnx
 
 # Imported directly by swapper/analyzer/providers. Which *build* lands is not
 # ours to choose: Install-OnnxRuntime reconciles gpu/directml/cpu across every
 # pack afterwards, so pin no flavour here or it will fight that step.
 onnxruntime
+
+# video_io.py's ffmpeg (the file-to-file video swap reads and writes clips
+# through it). VideoHelperSuite happens to pull it in too; declared here so the
+# swap never depends on that. PyAV (`av`), its prober, comes with ComfyUI.
+imageio-ffmpeg

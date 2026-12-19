@@ -100,6 +100,19 @@ export default function SettingsForm() {
             apply. New downloads still land in this install&apos;s models folder.
           </span>
         </Field>
+        <label className="flex items-start gap-3 text-sm">
+          <input
+            type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={settings.gpuTurns}
+            onChange={(e) => set('gpuTurns', e.target.checked)}
+          />
+          <span>
+            <span className="font-medium">GPU turns</span>
+            <span className="block text-xs text-muted-foreground">
+              Free ComfyUI before a writer loads, unload the writer before a render. A writer on this PC (Ollama, LM
+              Studio, KoboldCpp, llama.cpp) and ComfyUI then never fill the graphics card together. Recommended with one GPU.
+            </span>
+          </span>
+        </label>
         <Button onClick={save} disabled={saving} className="h-10">
           {saving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving…</> : 'Save'}
         </Button>

@@ -45,7 +45,10 @@ ComfyUI runs the copy at `comfyui/ComfyUI/custom_nodes/RaccoonSwapNodes/`,
 | `analyzer.py` | self-contained buffalo_l runner: SCRFD det_10g decode (strides 8/16/32, 2 anchors/cell, NMS) + w600k_r50 arcface embedding |
 | `node.py` | the image node, plus the helpers both node layers share: tensor⇄BGR conversion, source-face resolution, align → swap → paste-back |
 | `video_node.py` | the video node + the picker's detector: character matching, per-character landmark smoothing, occlusion, coverage report |
-| `tests/` | one assert-based file per module; model-dependent checks skip when files are absent |
+| `file_node.py` | the file-to-file video swap for clips of any length (Edit Video's Swap face): two streamed passes over the clip (track + gate, then swap + encode), the gate's fade in seconds, the clip written in temp and moved into output with a `.swap.json` report of the kept stretches beside it |
+| `enhancer.py` | Edit Video's "Sharper face": GPEN (ReActor's ONNX files in `models/facerestore_models/`) over each swapped face, FFHQ-aligned on the swap's landmarks, pasted only inside the swap's own mask at `restore_strength` (0.5 measured best); the file node's optional `restore` / `restore_strength` inputs |
+| `video_io.py` | clip I/O through ffmpeg pipes for the file-to-file swap: PyAV probe (display size, rate, colour tags), BGR frames streamed out, an H.264 mp4 written back with the source's sound and colour tags |
+| `tests/` | one assert-based file per module; model-dependent checks skip when files are absent; `clip_fixtures.py` makes lavfi test clips |
 
 ⚠️ `video_node.py` imports helpers **by value** (`from .node import _resolve_model`),
 so a test that patches `node._resolve_model` silently does nothing and then loads

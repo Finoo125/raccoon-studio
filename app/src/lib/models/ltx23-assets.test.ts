@@ -56,6 +56,7 @@ describe('assetInstalled', () => {
 
   it('matches when ComfyUI lists the file under a subfolder', () => {
     expect(assetInstalled('a.safetensors', new Set(['sub/a.safetensors']))).toBe(true)
+    expect(assetInstalled('a.safetensors', new Set(['sub\\a.safetensors']))).toBe(true)
   })
 
   it('is false when absent', () => {

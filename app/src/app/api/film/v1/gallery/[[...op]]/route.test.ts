@@ -41,6 +41,16 @@ describe('/api/film/v1/gallery', () => {
     expect((await res.json()).images.map((i: { filename: string }) => i.filename)).toEqual(['b.mp4'])
   })
 
+  it("keeps only what was made after `after` (Film Studio's strip), and refuses a bad time", async () => {
+    const all = await (await get(undefined, 'media=image&refresh=true')).json()
+    const made = all.images[0].createdAt as string
+    const before = new Date(Date.parse(made) - 1000).toISOString()
+    expect((await (await get(undefined, `media=image&after=${before}`)).json()).images.map((i: { filename: string }) => i.filename)).toEqual(['a.png'])
+    const later = await (await get(undefined, `media=image&after=${made}`)).json()
+    expect(later.images).toEqual([])
+    expect((await get(undefined, 'media=image&after=yesterday')).status).toBe(400)
+  })
+
   it('streams a clip with Range', async () => {
     const res = await get(['video'], 'filename=b.mp4&subfolder=video/MinimaxH3/2026-11-19', { range: 'bytes=0-3' })
     expect(res.status).toBe(206)

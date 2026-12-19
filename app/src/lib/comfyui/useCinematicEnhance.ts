@@ -1,12 +1,14 @@
 'use client'
 
 import { useCallback, useReducer, useRef, useState } from 'react'
+import type { H3AudioRole } from '@/types/video-workflow'
 import {
   parseSseBuffer,
   enhanceReducer,
   initialEnhanceState,
   type EnhanceState,
 } from './cinematic'
+import { toBody } from './enhance-args'
 
 const ENHANCE_URL = '/api/comfyui/rvn/generate_stream'
 const KILL_URL = '/api/comfyui/rvn/kill'
@@ -44,6 +46,8 @@ export interface EnhanceArgs {
     keyframes?: { slot: string; at_s: number }[]
     /** The render continues a clip; its last frame is the first image shown. */
     continuing?: true
+    /** Generate Audio's sound roles, aligned with `<Audio N>`; null where unset. */
+    audio_roles?: (H3AudioRole | null)[]
   }
   environment: string
   scenario: string
@@ -66,29 +70,8 @@ export interface EnhanceArgs {
    * `shot_budget`; the LTX brain swallows it, so it is safe to send always.
    */
   singleShot?: boolean
-}
-
-/** Map the app-side args to the node route's snake_case body. */
-function toBody(args: EnhanceArgs): Record<string, unknown> {
-  return {
-    model_file: 'None',
-    mmproj_file: 'None (text-only)',
-    video_mode: args.videoMode,
-    image_b64: args.imageB64,
-    ref_counts: args.refCounts,
-    environment: args.environment,
-    scenario: args.scenario,
-    camera_move: args.camera,
-    music: args.music,
-    pov: args.pov,
-    pov_gender: args.povGender,
-    dialogue_tier: args.dialogueTier,
-    intensity: args.energy,
-    user_intent: args.userIntent,
-    duration_s: args.durationS,
-    video_model: args.videoModel,
-    single_shot: args.singleShot,
-  }
+  /** A RefMod reaches the render (H3): the writer leaves the lead's face to it. */
+  refMod?: true
 }
 
 export interface UseCinematicEnhance extends EnhanceState {

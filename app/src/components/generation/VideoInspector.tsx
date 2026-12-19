@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
-import { X, Download, ChevronLeft, ChevronRight, Check, FastForward } from 'lucide-react'
+import { X, Download, ChevronLeft, ChevronRight, Check, FastForward, Scissors } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -9,13 +9,17 @@ import { useStudioStore } from '@/lib/generation/studio-store'
 import { useRecentVideosStore } from '@/lib/generation/recent-videos-store'
 import { useDirectorStage } from '@/lib/director/director-stage'
 import { useContinueVideo, canContinue } from '@/lib/generation/useContinueVideo'
+import type { GalleryImage } from '@/types/gallery'
 
 /**
  * Centered modal that plays a recent gallery video. Opened by the RecentVideoRail
  * via `studio-store.inspectVideoUrl`. Mirrors GenerateInspector's mechanism
  * (backdrop, spring, Esc/arrow nav) but the media area is a playable <video>.
  */
-export default function VideoInspector() {
+export default function VideoInspector({ onEdit }: {
+  /** Edit Video: make this clip the clip to edit. Its presence shows the button. */
+  onEdit?: (video: GalleryImage) => void
+} = {}) {
   const videos = useRecentVideosStore((s) => s.videos)
   const inspectVideoUrl = useStudioStore((s) => s.inspectVideoUrl)
   const setInspectVideo = useStudioStore((s) => s.setInspectVideo)
@@ -114,6 +118,11 @@ export default function VideoInspector() {
                   onClick={async () => { await director.onSelect(video.url); setInspectVideo(null) }}
                 >
                   <Check className="h-4 w-4 mr-2" /> Use this for {director.label}
+                </Button>
+              )}
+              {onEdit && (
+                <Button className="mb-2 h-11 w-full text-sm font-semibold" onClick={() => { onEdit(video); setInspectVideo(null) }}>
+                  <Scissors className="h-4 w-4 mr-2" /> Edit this clip
                 </Button>
               )}
               {canContinue(video) && (

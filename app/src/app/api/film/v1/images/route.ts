@@ -10,9 +10,11 @@ import { FILM_API_VERSION, FILM_PATH } from '@/lib/film/render-request'
 import { readInstalled } from '@/lib/film/installed'
 import { familiesIn } from '@/lib/models/model-families'
 import { pickEngine } from '@/lib/film/image-tasks'
-import { filmImagePlan, type FilmImagePlan } from '@/lib/film/image-request'
+import { filmImagePlan, filmImageRequestProblem, type FilmImagePlan } from '@/lib/film/image-request'
+import { removeFilmGrain } from '@/lib/workflows/film-grain'
+import { appendKreaPolish, KREA_POLISH } from '@/lib/workflows/krea-polish'
 import { loaderFiles } from '@/lib/film/graph'
-import { submitFilmJob, pictureSize, type FilmJob, type FilmFollowUp } from '@/lib/film/jobs'
+import { filmDeps, submitFilmJob, pictureSize, type FilmJob, type FilmExpandFollowUp } from '@/lib/film/jobs'
 import { putCanvas } from '@/lib/film/canvas'
 
 export const runtime = 'nodejs'
@@ -36,6 +38,9 @@ function graphFor(engine: string, params: GenerationParams): ComfyUIPrompt {
  */
 export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
+  // A request that is wrong on its own says so, also while ComfyUI is down.
+  const problem = filmImageRequestProblem(body)
+  if (problem) return NextResponse.json({ error: problem }, { status: 400 })
   const base = getComfyUIBase()
   const [hardware, installed] = await Promise.all([
     detectHardware(getSettings().comfyuiBaseUrl, process.env.COMFYUI_MODELS_DIR ?? ''),
@@ -79,14 +84,16 @@ export async function POST(req: NextRequest) {
     let graph
     try {
       graph = graphFor(plan.engine, params)
+      if (plan.polish) appendKreaPolish(graph, plan.polish, seed + i)
+      if (plan.grain === false) removeFilmGrain(graph)
     } catch (e) {
       return NextResponse.json({ error: (e as Error).message, jobs }, { status: 400 })
     }
     const recipe = {
       api: FILM_API_VERSION, kind: 'image', task: request.task, engine: plan.engine, request, seed: seed + i,
-      models: loaderFiles(graph), dropped: plan.dropped,
+      models: loaderFiles(graph), dropped: plan.dropped, ...(plan.polish ? { polish: KREA_POLISH } : {}),
     }
-    const r = await submitFilmJob('image', graph, recipe, undefined, followUp ? { ...followUp, seed: seed + i } : undefined)
+    const r = await submitFilmJob('image', graph, recipe, filmDeps(req.signal), followUp ? { ...followUp, seed: seed + i } : undefined)
     if (!('job' in r)) return NextResponse.json({ error: r.error, ...(r.missing ? { missing: r.missing } : {}), jobs }, { status: r.status })
     jobs.push(r.job)
   }
@@ -101,7 +108,7 @@ export async function POST(req: NextRequest) {
 async function followUpFor(
   plan: FilmImagePlan, words: string, vramGb: number | null, installed: Awaited<ReturnType<typeof readInstalled>>,
   sizeOf: (file: string) => Promise<{ width: number; height: number } | null>,
-): Promise<Omit<FilmFollowUp, 'seed'> | { error: string; missing?: string[] } | undefined> {
+): Promise<Omit<FilmExpandFollowUp, 'seed'> | { error: string; missing?: string[] } | undefined> {
   if (!plan.followUp) return undefined
   const first = plan.params.qwenReferences![0].replace(/ \[output\]$/, '')
   const size = await sizeOf(first)

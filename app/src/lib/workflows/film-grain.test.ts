@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { appendFilmGrain } from './film-grain'
+import { appendFilmGrain, removeFilmGrain } from './film-grain'
 import type { ComfyUIPrompt } from '@/types/comfyui'
 
 function makeWf(): ComfyUIPrompt {
@@ -10,6 +10,27 @@ function makeWf(): ComfyUIPrompt {
     },
   }
 }
+
+describe('removeFilmGrain', () => {
+  it('leaves the graph as it was before the grain (Film API `grain: false`)', () => {
+    const wf = makeWf()
+    appendFilmGrain(wf, '99')
+    removeFilmGrain(wf)
+    expect(wf).toEqual(makeWf())
+  })
+  it('takes every grain node out, also one that feeds another node; a graph without grain stays', () => {
+    const wf = makeWf()
+    wf['polish:grain'] = { class_type: 'Film Grain', inputs: { image: ['det:face', 0] } }
+    wf['x'] = { class_type: 'ImageScale', inputs: { image: ['polish:grain', 0] } }
+    wf['99'].inputs.images = ['x', 0]
+    removeFilmGrain(wf)
+    expect(Object.keys(wf).sort()).toEqual(['99', 'x'])
+    expect(wf['x'].inputs.image).toEqual(['det:face', 0])
+    const plain = makeWf()
+    removeFilmGrain(plain)
+    expect(plain).toEqual(makeWf())
+  })
+})
 
 describe('appendFilmGrain', () => {
   it('adds a grain:film Film Grain node', () => {

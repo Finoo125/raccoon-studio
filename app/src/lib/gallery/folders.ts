@@ -76,7 +76,8 @@ export const PRESET_FOLDERS: Record<'image' | 'video', [folder: string, label: s
     ['H3IMAGE', 'MiniMax H3 Image'], ['ZIT', 'Z-Image Turbo'], ['SDXL', 'SDXL'], ['EDIT', 'Edit Image tools'],
     ['FilmStudio', 'Film Studio'],
   ],
-  video: [['MinimaxH3', 'MiniMax H3'], ['LTX23', 'LTX 2.3'], ['FaceSwap', 'Face swap'], ['FilmStudio', 'Film Studio']],
+  video: [['MinimaxH3', 'MiniMax H3'], ['LTX23', 'LTX 2.3'], ['FaceSwap', 'Face swap'], ['FilmStudio', 'Film Studio'], ['EditVideo', 'Edit Video tools'],
+    ['VideoEditing', 'Video Editing']],
 }
 
 /**

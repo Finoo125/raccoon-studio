@@ -73,6 +73,11 @@ interface MossVariant {
   builtInLora?: string
   /** The Edit preset: pictures in, no enhancer, no base-image modes. */
   edit?: boolean
+  /**
+   * HiRes off by default. Turbo, measured 2026-12-04 (sampling-ab, hires): the pass smoothed freckles and skin
+   * texture away. A native 2 MP render is no way out either: it drifted the subject.
+   */
+  noHires?: boolean
 }
 
 function mossPreset(v: MossVariant): WorkflowDefinition {
@@ -100,7 +105,7 @@ function mossPreset(v: MossVariant): WorkflowDefinition {
       width: 832,
       height: 1216,
       seed: -1,
-      upscale: true,
+      upscale: !v.noHires,
       // Opt-in, as on Krea2 and Qwen: the enhancer rewrites what the user typed.
       promptEnhancer: false,
       negativePrompt: MOSS_NEGATIVE,
@@ -276,6 +281,7 @@ export const mossTurboWorkflow = mossPreset({
   scheduler: 'simple',
   refineSteps: 8,
   builtInLora: MOSS_DMD_LORA,
+  noHires: true,
 })
 
 /**

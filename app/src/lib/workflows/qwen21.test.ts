@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  qwen21TurboWorkflow, qwen21BaseWorkflow, viggleSigmas, PRUNA_8STEP_SIGMAS, formatSigmas,
+  qwen21TurboWorkflow, qwen21BaseWorkflow, QWEN21_TURBO_SIGMAS, PRUNA_8STEP_SIGMAS, formatSigmas,
   QWEN21_BASE_UNET, QWEN21_TURBO_UNET, QWEN21_PE_T2I,
   qwen21EditBaseCandidate, QWEN21_BFS_LORAS,
   toggleEditChip, qwen21EditProblem, editUploadName, QWEN21_BFS_PROMPT, QWEN21_SHEET_PROMPT,
@@ -42,7 +42,7 @@ describe('qwen21 presets', () => {
     })
     expect(wf['q:select'].inputs.sampler_name).toBe('euler')
     expect(wf['q:sigmas'].class_type).toBe('ManualSigmas')
-    expect(wf['q:sigmas'].inputs.sigmas).toBe(formatSigmas(viggleSigmas(832, 1216)))
+    expect(wf['q:sigmas'].inputs.sigmas).toBe(formatSigmas(QWEN21_TURBO_SIGMAS))
     // Same node id, so the decode and every helper keep reading it.
     expect(wf['q:decode'].inputs.samples).toEqual(['q:sampler', 0])
   })
@@ -56,7 +56,7 @@ describe('qwen21 presets', () => {
     expect(wf['q:sampler'].class_type).toBe('SamplerCustom')
     expect(wf['q:sampler'].inputs.cfg).toBe(1.5)
     expect(wf['q:select'].inputs.sampler_name).toBe('res_multistep')
-    expect(wf['q:sigmas'].inputs.sigmas).toBe(formatSigmas(viggleSigmas(832, 1216)))
+    expect(wf['q:sigmas'].inputs.sigmas).toBe(formatSigmas(QWEN21_TURBO_SIGMAS))
   })
 
   it('the Turbo declares its fixed schedule so the Expert panel can say so; the base does not', () => {
@@ -88,18 +88,17 @@ describe('qwen21 presets', () => {
 })
 
 describe('qwen21 turbo schedule', () => {
-  it('follows Viggle: square 1 MP lands on mu 0.5 + 0.4·3840/7936', () => {
-    const s = viggleSigmas(1024, 1024)
-    expect(s).toHaveLength(7)
-    expect(s[0]).toBeCloseTo(1, 6)
-    expect(s[6]).toBe(0)
-    const e = Math.exp(0.5 + (0.4 * 3840) / 7936)
-    expect(s[4]).toBeCloseTo(e / (e + 1), 6) // t = 0.5
+  it("keeps ComfyUI's official Turbo template schedule verbatim: 8 steps", () => {
+    expect(formatSigmas(QWEN21_TURBO_SIGMAS)).toBe('1.000000, 0.978453, 0.954180, 0.926626, 0.895080, 0.845148, 0.704534, 0.414568, 0.000000')
   })
 
-  it('shifts harder on a bigger canvas — the resolution dependence core cannot express', () => {
-    expect(viggleSigmas(1344, 1344)[5]).toBeGreaterThan(viggleSigmas(1024, 1024)[5])
-    expect(viggleSigmas(832, 1216)[5]).not.toBeCloseTo(viggleSigmas(1216, 1216)[5], 4)
+  it('Turbo and Edit default HiRes off and keep the detailer; Turbo opens on the native 2 MP ladder', () => {
+    const edit = workflows.find((w) => w.id === 'qwen21-edit')!
+    expect(qwen21TurboWorkflow.defaultParams).toMatchObject({ width: 1248, height: 1824, upscale: false, steps: 8 })
+    expect(edit.defaultParams).toMatchObject({ upscale: false })
+    expect(qwen21TurboWorkflow.aspectRatios.map((r) => r.width * r.height).every((a) => a > 2e6)).toBe(true)
+    expect(qwen21BaseWorkflow.defaultParams).toMatchObject({ width: 832, height: 1216, upscale: true })
+    for (const p of [qwen21TurboWorkflow, edit, qwen21BaseWorkflow]) expect(p.defaultParams.detailer).toBeUndefined()
   })
 
   it("keeps Pruna's fixed nodes verbatim", () => {
@@ -178,7 +177,7 @@ describe('qwen21 post-processing', () => {
   const post: GenerationParams = { ...base, upscale: undefined, detailer: undefined }
 
   it.each([
-    ['turbo', qwen21TurboWorkflow, 6],
+    ['turbo', qwen21TurboWorkflow, 8],
     ['base', qwen21BaseWorkflow, 12],
   ] as const)('%s runs the HiRes fix by default at its own step count, euler/simple, denoise 0.15', (_n, p, steps) => {
     const wf = p.buildPrompt({ ...post, detailer: false })
@@ -195,10 +194,11 @@ describe('qwen21 post-processing', () => {
     expect(wf['hires:sample'].class_type).toBe('KSampler')
   })
 
-  it('drops the HiRes fix and grains the decode when upscale is off', () => {
+  it('drops the HiRes fix when upscale is off; the detailer reads the decode', () => {
     const wf = qwen21BaseWorkflow.buildPrompt(base)
     expect(wf['hires:upscale']).toBeUndefined()
-    expect(wf['grain:film'].inputs.image).toEqual(['q:decode:rgb', 0])
+    expect(wf['det:face'].inputs.image).toEqual(['q:decode:rgb', 0])
+    expect(wf['grain:film'].inputs.image).toEqual(['det:face', 0])
     expect(wf['q:save'].inputs.images).toEqual(['grain:film', 0])
   })
 
@@ -211,8 +211,17 @@ describe('qwen21 post-processing', () => {
     })
   })
 
-  it('omits the detailer when it is off', () => {
-    expect(qwen21BaseWorkflow.buildPrompt(base)['det:face']).toBeUndefined()
+  // Without it the NEXT Krea2 detailer render was poisoned in 9/9 fresh-process rounds (2026-12-05).
+  it.each([qwen21TurboWorkflow, qwen21BaseWorkflow])(
+    '$id keeps the detailer even when it is switched off', (p) => {
+      expect(p.buildPrompt({ ...base, qwenReferences: ['a.png'] })['det:face']).toBeDefined()
+    })
+
+  it('Edit honours the switch: on by default, off when switched off', () => {
+    const edit = workflows.find((w) => w.id === 'qwen21-edit')!
+    const p = { ...base, qwenReferences: ['a.png'] }
+    expect(edit.buildPrompt(p)['det:face']).toBeUndefined()
+    expect(edit.buildPrompt({ ...p, detailer: undefined })['det:face']).toBeDefined()
   })
 
   it('forces the detailer on for a swap and swaps last', () => {
@@ -421,7 +430,7 @@ describe('qwen21 edit preset', () => {
     const wf = edit.buildPrompt({ ...base, qwenReferences: pics, width: 768, height: 1344 })
     expect(wf['q:unet'].inputs.unet_name).toBe(QWEN21_TURBO_UNET)
     expect(wf['q:sampler'].class_type).toBe('SamplerCustom')
-    expect(wf['q:sigmas'].inputs.sigmas).toBe(formatSigmas(viggleSigmas(1024, 1024)))
+    expect(wf['q:sigmas'].inputs.sigmas).toBe(formatSigmas(QWEN21_TURBO_SIGMAS))
     expect(wf['q:sampler'].inputs.latent_image).toEqual(['q:enc', 2])
   })
 
@@ -455,10 +464,10 @@ describe('qwen21 RGBA decode', () => {
     expect(readers.every(([, cls]) => cls === 'SplitImageWithAlpha')).toBe(true)
   })
 
-  it('grains the RGB of the decode when nothing else runs', () => {
+  it('hands the RGB of the decode on when nothing else runs (the always-on detailer reads it)', () => {
     const wf = qwen21BaseWorkflow.buildPrompt(base)
     expect(wf['q:decode:rgb']).toMatchObject({ class_type: 'SplitImageWithAlpha', inputs: { image: ['q:decode', 0] } })
-    expect(wf['grain:film'].inputs.image).toEqual(['q:decode:rgb', 0])
+    expect(wf['det:face'].inputs.image).toEqual(['q:decode:rgb', 0])
   })
 })
 
@@ -545,14 +554,21 @@ describe('qwen21 edit links', () => {
   // first preset's default (Anima's "masterpiece, best quality, safe, ") —
   // junk as an edit instruction.
   it('makes the linked picture picture 1 alone, clears a stale chip and starts an empty instruction', () => {
-    expect(qwen21EditLinkPatch('new.png', false))
+    expect(qwen21EditLinkPatch('new.png'))
       .toEqual({ qwenReferences: ['new.png'], editChip: undefined, editTask: 'change', prompt: '' })
   })
 
   // Final review #1/#3: the link brings its task; the sheet writes its own instruction, the box stays empty.
   it('picks Character sheet for a sheet link', () => {
-    expect(qwen21EditLinkPatch('new.png', true))
+    expect(qwen21EditLinkPatch('new.png', 'sheet'))
       .toEqual({ qwenReferences: ['new.png'], editChip: 'sheet', editTask: 'sheet', prompt: '' })
+  })
+
+  // Film Studio (2026-12-02): a face close-up from a sheet and a place variant open on their task, the box for the user's words.
+  it("picks the link's task, with no chip", () => {
+    expect(qwen21EditLinkPatch('new.png', 'face-closeup'))
+      .toEqual({ qwenReferences: ['new.png'], editChip: undefined, editTask: 'face-closeup', prompt: '' })
+    expect(qwen21EditLinkPatch('new.png', 'weather').editTask).toBe('weather')
   })
 })
 

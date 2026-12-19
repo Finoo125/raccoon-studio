@@ -1,8 +1,23 @@
 import type { ComfyUIPrompt } from '@/types/comfyui'
+import type { AspectRatio } from '@/types/workflow'
 
 /** The ESRGAN model the photo families' hires fix loads, and its native factor (Anima uses 4x-AnimeSharp). */
 export const HIRES_UPSCALE_MODEL = '4x-UltraSharp.pth'
 export const HIRES_MODEL_SCALE = 4
+
+/**
+ * The shared 1 MP ladder × 1.5: the sizes the HiRes fix used to output, for the presets that now render them
+ * natively with HiRes off (Qwen 2.1 Turbo, Krea2 Turbo; Klein went back to 1 MP + HiRes on 2026-12-06). Measured 2026-12-04
+ * (`docs/research/reports/Image sampling settings audit 2026-12-04.md`): sharper and no slower than 1 MP + HiRes,
+ * and on Qwen Turbo every low-denoise pass crackled the skin. Multiples of 32 throughout.
+ */
+export const NATIVE_2MP_RATIOS: AspectRatio[] = [
+  { label: 'Portrait 2:3', width: 1248, height: 1824 },
+  { label: 'Story 9:16', width: 1152, height: 2016 },
+  { label: 'Square 1:1', width: 1536, height: 1536 },
+  { label: 'Landscape 3:2', width: 1824, height: 1248 },
+  { label: 'Wide 16:9', width: 2016, height: 1152 },
+]
 
 export interface HiresFixRefs {
   saveNodeId: string

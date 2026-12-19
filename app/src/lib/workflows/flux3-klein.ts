@@ -5,7 +5,7 @@ import systemPrompts from './klein-system-prompts.json'
 import { selectedLoras, prependLoraChain } from './lora-chain'
 import { appendFaceDetailer } from './face-detailer'
 import { appendFilmGrain } from './film-grain'
-import { appendHiresFix } from './hires-fix'
+import { appendHiresFix, NATIVE_2MP_RATIOS } from './hires-fix'
 import { appendImg2Img } from './img2img'
 import { peRatio } from './qwen21'
 
@@ -104,6 +104,11 @@ interface KleinVariant {
   description: string
   /** The Edit preset: pictures in through ReferenceMultiLatent, no base-image modes. */
   edit?: boolean
+  /**
+   * Render the 2 MP ladder natively, HiRes off by default (Klein is native up to 4K). Measured 2026-12-04
+   * (sampling-ab, eqsigma): more natural skin than 1 MP + HiRes at about the same time.
+   */
+  native2mp?: boolean
 }
 
 function kleinPreset(v: KleinVariant): WorkflowDefinition {
@@ -125,12 +130,12 @@ function kleinPreset(v: KleinVariant): WorkflowDefinition {
     supportsIpAdapter: false,
     ariaModelKind: 'unet',
     referenceSlots: v.edit ? KLEIN_EDIT_SLOTS : undefined,
-    aspectRatios: KLEIN_RATIOS,
+    aspectRatios: v.native2mp ? NATIVE_2MP_RATIOS : KLEIN_RATIOS,
     defaultParams: {
-      width: 832,
-      height: 1216,
+      width: v.native2mp ? NATIVE_2MP_RATIOS[0].width : 832,
+      height: v.native2mp ? NATIVE_2MP_RATIOS[0].height : 1216,
       seed: -1,
-      upscale: true,
+      upscale: !v.native2mp,
       promptEnhancer: true,
       steps: KLEIN_STEPS,
       cfg: 1,
@@ -242,6 +247,7 @@ export const kleinWorkflow = kleinPreset({
   id: 'klein',
   name: 'FLUX 3 Klein',
   description: 'Small-card all-rounder from Black Forest Labs; best with Enhance on. FLUX Kommunity License: pictures may be used commercially under US$5M yearly revenue. No face swap (licence).',
+  // ponytail: 1 MP + HiRes again (owner 2026-12-06): native 2 MP aged faces in the muscular-women round.
 })
 
 /** Edit by instruction on small cards; the upsampler (on by default) rewrites the instruction into a caption of the result. */

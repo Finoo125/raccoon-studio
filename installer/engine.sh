@@ -52,7 +52,7 @@ cmd_start() {
   fi
   nohup "$RACCOON_ROOT/start-comfyui.sh" >"$LOG_DIR/comfyui.log" 2>&1 &
   emit_progress 2 3 "Starting web app"
-  nohup bash -c 'cd "$1/app" && npm run dev' _ "$RACCOON_ROOT" >"$LOG_DIR/app.log" 2>&1 &
+  nohup bash -c 'cd "$1/app" && npm run studio' _ "$RACCOON_ROOT" >"$LOG_DIR/app.log" 2>&1 &
   local tries=0; until is_running; do sleep 1; tries=$((tries+1)); [ "$tries" -ge 60 ] && break; done
   if ! is_running; then emit_fail start "Services did not become healthy after 60s — check $LOG_DIR/comfyui.log and $LOG_DIR/app.log"; return 1; fi
   emit_progress 3 3 "Ready at $HEALTH_URL"; emit_done start

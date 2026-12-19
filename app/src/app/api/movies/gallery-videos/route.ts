@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import fs from 'fs'
 import path from 'path'
 import { assertEntitled } from '@/lib/addons/guard'
+import { VIDEO_EDITING_UNLOCK } from '@/lib/features/registry'
 
 const OUTPUT_DIR = process.env.COMFYUI_OUTPUT_DIR ?? ''
 const VIDEO_EXT = /\.(mp4|webm|mov|mkv|m4v)$/i
@@ -53,7 +54,7 @@ function walk(dir: string, depth: number, out: GalleryVideo[], root: string): vo
 }
 
 export async function GET() {
-  const denied = await assertEntitled('movie-maker')
+  const denied = await assertEntitled(VIDEO_EDITING_UNLOCK)
   if (denied) return denied
   if (!OUTPUT_DIR) return NextResponse.json({ videos: [] })
   const videos: GalleryVideo[] = []

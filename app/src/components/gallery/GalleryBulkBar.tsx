@@ -1,7 +1,12 @@
 'use client'
 
 import { useState } from 'react'
-import { Trash2, Heart, Tag, Download, Columns2, X, CheckSquare, Link2, Loader2 } from 'lucide-react'
+import { Trash2, Heart, Tag, Download, Columns2, X, CheckSquare, Link2, Loader2, Clapperboard } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import AddToProjectMenu from '@/components/video-edit/AddToProjectMenu'
+import { galleryPath, openInVideoEditing, projectNameFor } from '@/components/video-edit/ways-in'
+import { useAddonLock } from '@/lib/addons/useAddonLock'
+import { VIDEO_EDITING_UNLOCK } from '@/lib/features/registry'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -15,6 +20,8 @@ export default function GalleryBulkBar({ onCompare, onJoined }: { onCompare: () 
   const [tagOpen, setTagOpen] = useState(false)
   const [tagValue, setTagValue] = useState('')
   const [joining, setJoining] = useState(false)
+  const router = useRouter()
+  const videoEditing = !useAddonLock(VIDEO_EDITING_UNLOCK).locked
 
   // Every action works on what is selected AND on screen — one list, so Delete,
   // Download and the count can never disagree about which files they mean.
@@ -24,6 +31,8 @@ export default function GalleryBulkBar({ onCompare, onJoined }: { onCompare: () 
   const count = ids.length
   if (count === 0) return null
   const allVideos = selectedItems.length > 0 && selectedItems.every((i) => i.media === 'video')
+  // Video Editing puts them on one timeline in the order they were picked (board "Ways in"), not the grid's.
+  const picked = selectedIds.map((id) => selectedItems.find((i) => i.id === id)).filter((i) => !!i?.dir).map((i) => galleryPath(i!))
 
   const doDelete = async () => {
     const res = await fetch('/api/gallery/delete', {
@@ -135,6 +144,16 @@ export default function GalleryBulkBar({ onCompare, onJoined }: { onCompare: () 
         {joining ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
         Join clips
       </Button>
+      {videoEditing && (
+        <>
+          <Button size="sm" variant="outline" className="h-8 gap-1.5" disabled={picked.length === 0}
+            onClick={() => void openInVideoEditing(picked, projectNameFor(picked), router).catch((e: Error) => toast.error(e.message))}
+            title="Put the selected clips on one timeline, in the order you picked them">
+            <Clapperboard className="h-3.5 w-3.5" /> Edit in Video Editing
+          </Button>
+          <AddToProjectMenu paths={picked} className="h-8 gap-1.5 text-sm" />
+        </>
+      )}
       <Button size="sm" variant="outline" className="h-8 gap-1.5 text-destructive hover:text-destructive"
         onClick={() => setConfirmOpen(true)}>
         <Trash2 className="h-3.5 w-3.5" /> Delete

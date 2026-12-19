@@ -54,6 +54,14 @@ interface PhotoEditStore {
   canvasAspect: number
   setCanvasAspect: (a: number) => void
   loadSource: (source: ImageBitmap, origin: Origin) => void
+  /** The photo project being edited (autosaved), or null for a quick edit. */
+  project: { id: string; name: string } | null
+  projectSave: 'saved' | 'saving' | 'failed'
+  setProjectSave: (s: 'saved' | 'saving' | 'failed') => void
+  /** A project's picture with its saved edit (null: none yet), as the one history entry. */
+  openProject: (source: ImageBitmap, origin: Origin, project: { id: string; name: string }, edit: EditState | null) => void
+  /** Back to the start page: no picture, no project. */
+  closeEditor: () => void
   openPicker: () => void
   setPickerOpen: (open: boolean) => void
   setCanvasMode: (m: CanvasMode) => void
@@ -123,10 +131,22 @@ export const usePhotoEditStore = create<PhotoEditStore>((set) => ({
   canvasMode: 'edit', openSections: ['light'], comparing: false, saving: false,
   pickerOpen: false,
   loadSource: (source, origin) => set({
-    source, origin, editState: defaultEditState(),
+    source, origin, editState: defaultEditState(), project: null,
     history: [defaultEditState()], historyIndex: 0, coalesceKey: null, canvasMode: 'edit', openSections: ['light'], comparing: false,
     pickerOpen: false, aspectLock: null, selectedMaskId: null, histogram: null,
   }),
+  project: null,
+  projectSave: 'saved',
+  setProjectSave: (projectSave) => set({ projectSave }),
+  openProject: (source, origin, project, edit) => {
+    const editState = edit ?? defaultEditState()
+    set({
+      source, origin, editState, project, projectSave: 'saved',
+      history: [editState], historyIndex: 0, coalesceKey: null, canvasMode: 'edit', comparing: false,
+      pickerOpen: false, aspectLock: null, selectedMaskId: null, histogram: null,
+    })
+  },
+  closeEditor: () => set({ source: null, origin: null, project: null, pickerOpen: false }),
   aspectLock: null,
   setAspectLock: (aspectLock) => set({ aspectLock }),
   histogram: null,

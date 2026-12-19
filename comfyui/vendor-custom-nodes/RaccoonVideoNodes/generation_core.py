@@ -54,15 +54,11 @@ def _skip_flush(body):
     return bool(body.get("skip_flush")) or os.environ.get("RVN_TEST") == "1"
 
 
-async def generate_prompt(body: dict, *, on_event=None) -> dict:
-    t0 = time.time()
-
-    async def emit(ev):
-        if on_event:
-            await on_event(ev)
-
-    model_file = body.get("model_file", "None")
-    mmproj_file = body.get("mmproj_file", "None (text-only)")
+def writer_messages(body: dict) -> dict:
+    """The writer's messages for one clip, exactly as generate_prompt sends them: `{ok, system, messages,
+    max_tokens, need_vision}`, or `{ok: False, error}` when a frame-anchored task lacks its pictures. Pure: no LLM,
+    no VRAM. /rvn/messages serves it, so a writer outside ComfyUI (Film Studio's Claude Code) writes under the same
+    rules; `seed` (an int in the body) pins the doctrine's seed for tests, else it is random as before."""
     mode = body.get("video_mode", "i2v")
     duration_s = float(body.get("duration_s", 12))
     intent = (body.get("user_intent") or "").strip()
@@ -86,19 +82,14 @@ async def generate_prompt(body: dict, *, on_event=None) -> dict:
     talkative = (dialogue_tier or "").lower() in ("talkative","chatty","dense","rich")
     refine = bool(body.get("refine")) and bool((body.get("prior_prompt") or "").strip())
     prior = body.get("prior_prompt", "")
-    temperature = float(body.get("temperature", 0.6))
-    skip_flush = _skip_flush(body)
 
     # Every frame-anchored task needs its frame(s): the doctrine's first line
     # names them, so writing blind produces a prompt that references a picture
     # that was never attached.
     if mode in ("i2v", "fl2v", "l2v", "continue") and not images:
-        return {"error": "%s needs an image" % mode.upper(), "elapsed_s": 0}
+        return {"ok": False, "error": "%s needs an image" % mode.upper()}
     if mode == "ref2v" and ref2v_frames and len(images) != ref2v_frames:
-        return {"error": "Some keyframe or previous-clip pictures could not be read -- try Enhance again",
-                "elapsed_s": 0}
-    if model_file == "None" and llm.is_managed():
-        return {"error": "No model selected", "elapsed_s": 0}
+        return {"ok": False, "error": "Some keyframe or previous-clip pictures could not be read -- try Enhance again"}
 
     # Director shots are optional, so an empty timeline simply writes blind.
     # fl2v/l2v are in because their doctrine describes the attached frames by
@@ -128,6 +119,65 @@ async def generate_prompt(body: dict, *, on_event=None) -> dict:
     if body.get("ref2v_vision") or ref2v_frames:
         vision_modes += ("ref2v",)
     need_vision = bool(images) and mode in vision_modes
+    seed = body.get("seed") if isinstance(body.get("seed"), int) else random.randrange(1 << 30)
+    system = doctrine_for(body).build_system(
+        mode=mode, duration_s=duration_s, pov=pov, pov_gender=pov_gender,
+        explicit=explicit, dialogue_tier=dialogue_tier, energy=energy, intent=intent,
+        environment_block=env_block(environment, mode),
+        scenario_block=scn_block(scenario),
+        camera_block=camera_bolt(body.get("camera_move","None"), pov=pov),
+        music_block=music_block(body.get("music", "")),
+        seed=seed,
+        # {images, videos, audios} — lets the H3 ref2va doctrine name only
+        # the reference types actually attached. Ignored by the LTX brain.
+        ref_counts=body.get("ref_counts"),
+        # One continuous shot instead of the duration table's 2-5. Ignored
+        # by the LTX brain, which swallows unknown kwargs.
+        single_shot=bool(body.get("single_shot")),
+        # A RefMod carries the lead's face: H3's doctrine stops inventing one. Swallowed by the LTX brain.
+        refmod=bool(body.get("refmod")),
+    )
+    messages = brain.build_messages(
+        system, intent, duration_s, mode,
+        image_b64=images, has_vision=need_vision,
+        prior=prior, refine=refine,
+    )
+    return {"ok": True, "system": system, "messages": messages,
+            "max_tokens": brain.max_tokens(duration_s, mode, pov, talkative), "need_vision": need_vision}
+
+
+def finalize_text(body: dict) -> dict:
+    """What /rvn/finalize serves: a writer's answer through the clip's doctrine `finalize`, as generate_prompt does
+    with its own. `{ok, prompt}`; `prompt` is "" when there is no description in it (the caller says so)."""
+    text = body.get("text") or ""
+    if not text.strip():
+        return {"ok": True, "prompt": ""}
+    return {"ok": True, "prompt": doctrine_for(body).finalize(
+        text, mode=body.get("video_mode", "i2v"), intent=(body.get("user_intent") or "").strip(),
+        ref_counts=body.get("ref_counts"), duration_s=float(body.get("duration_s", 12)),
+        single_shot=bool(body.get("single_shot")))}
+
+
+async def generate_prompt(body: dict, *, on_event=None) -> dict:
+    t0 = time.time()
+
+    async def emit(ev):
+        if on_event:
+            await on_event(ev)
+
+    req = writer_messages(body)
+    if not req["ok"]:
+        return {"error": req["error"], "elapsed_s": 0}
+    model_file = body.get("model_file", "None")
+    mmproj_file = body.get("mmproj_file", "None (text-only)")
+    mode = body.get("video_mode", "i2v")
+    duration_s = float(body.get("duration_s", 12))
+    intent = (body.get("user_intent") or "").strip()
+    need_vision = req["need_vision"]
+    temperature = float(body.get("temperature", 0.6))
+    skip_flush = _skip_flush(body)
+    if model_file == "None" and llm.is_managed():
+        return {"error": "No model selected", "elapsed_s": 0}
     if need_vision and mmproj_file == "None (text-only)" and llm.is_managed():
         # Say what actually needs the pictures: reference mode has no I2V.
         who = "Keyframes or a continuation" if mode == "ref2v" else "I2V"
@@ -151,30 +201,10 @@ async def generate_prompt(body: dict, *, on_event=None) -> dict:
         await emit({"type": "timeline", "beats": tl})
 
         doctrine = doctrine_for(body)
-        system = doctrine.build_system(
-            mode=mode, duration_s=duration_s, pov=pov, pov_gender=pov_gender,
-            explicit=explicit, dialogue_tier=dialogue_tier, energy=energy, intent=intent,
-            environment_block=env_block(environment, mode),
-            scenario_block=scn_block(scenario),
-            camera_block=camera_bolt(body.get("camera_move","None"), pov=pov),
-            music_block=music_block(body.get("music", "")),
-            seed=random.randrange(1 << 30),
-            # {images, videos, audios} — lets the H3 ref2va doctrine name only
-            # the reference types actually attached. Ignored by the LTX brain.
-            ref_counts=body.get("ref_counts"),
-            # One continuous shot instead of the duration table's 2-5. Ignored
-            # by the LTX brain, which swallows unknown kwargs.
-            single_shot=bool(body.get("single_shot")),
-        )
-        messages = brain.build_messages(
-            system, intent, duration_s, mode,
-            image_b64=images, has_vision=need_vision,
-            prior=prior, refine=refine,
-        )
-
+        system, messages = req["system"], req["messages"]
         await emit({"type": "status", "msg": "Writing script…"})
         import aiohttp
-        max_tokens = brain.max_tokens(duration_s, mode, pov, talkative)
+        max_tokens = req["max_tokens"]
         seed_val = random.randint(0, 2**31 - 1)
 
         tfilter = ThinkFilter()

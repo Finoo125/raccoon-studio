@@ -13,7 +13,7 @@ fi
 nohup "$SCRIPT_DIR/start-comfyui.sh" > "$LOG_DIR/comfyui.log" 2>&1 &
 
 # Start Next.js app
-nohup bash -c "cd '$SCRIPT_DIR/app' && npm run dev" > "$LOG_DIR/app.log" 2>&1 &
+nohup bash -c "cd '$SCRIPT_DIR/app' && npm run studio" > "$LOG_DIR/app.log" 2>&1 &
 
 # Wait for the web app to be ready (up to 60s)
 TRIES=0

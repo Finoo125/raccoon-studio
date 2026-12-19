@@ -29,6 +29,6 @@ describe('comfyUISpawnOptions', () => {
   })
 
   it('pipes stdout/stderr so the boot log can capture them', () => {
-    expect(comfyUISpawnOptions('win32').stdio).toEqual(['ignore', 'pipe', 'pipe'])
+    expect(comfyUISpawnOptions('win32', 7).stdio).toEqual(['ignore', 7, 7])
   })
 })

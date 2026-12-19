@@ -31,6 +31,8 @@ export interface StudioPrefill {
    * picks it up as a take. Form-local like `huntCount`: every prefill replaces it, a reload drops it.
    */
   helperSave?: { folder: string; name?: string }
+  /** Edit Video: the Video Editing clip this clip came from (Edit with AI); Edit Video keeps it on its History. */
+  videoEditing?: { projectId: string; clipId: string }
 }
 
 interface StudioState {

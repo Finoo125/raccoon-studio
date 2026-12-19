@@ -53,14 +53,14 @@ const STEPS: TourStep[] = [
     href: '/gallery',
   },
   {
-    title: 'Utilities',
-    body: 'The Utilities menu holds Tools (build a reusable face model), Backup & Restore for everything you have made, Logs for when a render misbehaves, and Settings for paths and connection config.',
+    title: 'System',
+    body: 'At the right end, the System group: next to Supporters, four icons for Tools (build a reusable face model), Backup & Restore for everything you have made, Logs for when a render misbehaves, and Settings for paths and connection config.',
     Icon: LayoutGrid,
     href: '/tools',
   },
   {
     title: 'Supporters',
-    body: 'Subscriber add-ons — the Director timeline, Photo Editing and more — unlock with a key you paste on this page. Everything else stays free and local.',
+    body: 'Subscriber add-ons — the Director timeline, Media Editing (photos and videos) and more — unlock with a key you paste on this page. Everything else stays free and local.',
     Icon: Puzzle,
     href: '/add-ons',
   },

@@ -8,7 +8,7 @@
  */
 import type { GenerationParams, WorkflowDefinition } from '@/types/workflow'
 import type { VideoGenerationParams } from '@/types/video-workflow'
-import { KREA2_KROMA_DEFAULT } from './krea2'
+import { videoEditTaskById, videoEditTaskOf } from './video-edit-tasks'
 
 /**
  * Every setting of each form, placed: `kept` = Simple shows it, or the form/builder fills it
@@ -20,7 +20,7 @@ type Place = 'kept' | 'reset'
 export const IMAGE_KEYS: Record<keyof GenerationParams, Place> = {
   prompt: 'kept', width: 'kept', height: 'kept', batchSize: 'kept', upscale: 'kept', detailer: 'kept',
   ariaModel: 'kept', ariaModelStrength: 'kept',
-  sdxlVae: 'kept', krea2RefusalLora: 'kept', krea2KromaLora: 'kept', krea2ProjectorLora: 'kept', enhancerFile: 'kept',
+  sdxlVae: 'kept', krea2RefusalLora: 'kept', krea2ProjectorLora: 'kept', enhancerFile: 'kept',
   // Simple's Edit steps show the pictures and the task; the head swap always uses the default build
   qwenReferences: 'kept', editChip: 'kept', editTask: 'kept',
   // Edit Image's versions show in both modes; the group stamps are filled per job by the form
@@ -32,7 +32,7 @@ export const IMAGE_KEYS: Record<keyof GenerationParams, Place> = {
   negativePrompt: 'reset', seed: 'reset', jobCount: 'reset',
   expertMode: 'reset', steps: 'reset', cfg: 'reset', sampler: 'reset', scheduler: 'reset',
   loras: 'reset', promptEnhancer: 'reset',
-  krea2Nsfw: 'reset', krea2KromaStrength: 'reset', krea2ProjectorStrength: 'reset',
+  krea2Nsfw: 'reset', krea2ProjectorStrength: 'reset',
   bfsVariant: 'reset',
   faceSwap: 'reset', inputImage: 'reset', faceSwapModel: 'reset', faceSwapPixelBoost: 'reset',
   faceSwapPixelBoostSize: 'reset', faceSwapIdentity: 'reset', faceSwapSource: 'reset', faceModel: 'reset',
@@ -46,20 +46,45 @@ export const VIDEO_KEYS: Record<keyof VideoGenerationParams, Place> = {
   h3Checkpoint: 'kept', prismCompact: 'kept', h3Sampler: 'reset', h3Scheduler: 'reset', turbo: 'kept', ref2vTurbo: 'kept', continueFrom: 'kept',
   mode: 'reset', seed: 'reset', seedHunt: 'reset',
   endImage: 'reset', endImageWidth: 'reset', endImageHeight: 'reset', keyframes: 'reset',
-  refVideos: 'reset', refAudios: 'reset', refHiFi: 'reset', singleShot: 'reset',
+  refVideos: 'reset', refAudios: 'reset', refAudioRoles: 'reset', refHiFi: 'reset', singleShot: 'reset',
+  // RefMod is an Advanced pick (spec 2026-12-05)
+  refMod: 'reset', refModTokens: 'reset',
   pov: 'reset', povGender: 'reset', music: 'reset', environment: 'reset', scenario: 'reset',
   camera: 'reset', dialogueTier: 'reset', energy: 'reset',
-  realismLora: 'reset', rife: 'reset', upscale: 'reset', filmGrain: 'reset', sharpen: 'reset', swapFaces: 'reset',
+  realismLora: 'reset', matteSkin: 'reset', rife: 'reset', upscale: 'reset', filmGrain: 'reset', sharpen: 'reset', swapFaces: 'reset',
   faceId: 'reset', faceIdImage: 'reset', faceIdStrength: 'reset', faceIdWholeSubject: 'reset',
   motionLora: 'reset', motionIcLora: 'reset', motionIcLoraStrength: 'reset',
   lora1: 'reset', lora1Strength: 'reset', lora2: 'reset', lora2Strength: 'reset',
   lora3: 'reset', lora3Strength: 'reset', lora4: 'reset', lora4Strength: 'reset',
-  editSource: 'reset', editKind: 'reset', editSourceWidth: 'reset', editSourceHeight: 'reset',
-  editSourceFrames: 'reset', editSourceHasAudio: 'reset', editJoin: 'reset', editPictures: 'reset',
-  editPictureRoles: 'reset', editSwapFace: 'reset', editFaceChecked: 'reset', editFirstFrame: 'reset',
+  editSource: 'reset', editKind: 'reset', editVideoTask: 'reset', versions: 'reset', editGroup: 'reset', editFrom: 'reset', editSourceWidth: 'reset', editSourceHeight: 'reset',
+  editSourceFrames: 'reset', editSourceHasAudio: 'reset', editSourceFps: 'reset', editJoin: 'reset', editPictures: 'reset',
+  editCarry: 'reset', editKeepFrames: 'reset',
+  editPictureRoles: 'reset', editSwapFace: 'reset', editSwapFaces: 'reset', editSwapKeep: 'reset', editSwapTune: 'reset', editFaceChecked: 'reset', editFirstFrame: 'reset',
   editDescribeWith: 'reset', editPictureNotes: 'reset', editFollow: 'reset',
+  editWhere: 'reset', editTrack: 'reset', editKeys: 'reset', editMarkFollow: 'reset', editGrow: 'reset', editSoft: 'reset',
+  editMusic: 'reset', editSoundMix: 'reset', editSoundKeep: 'reset',
+  editEngine: 'reset', editMatchColour: 'reset',
   timeline: 'reset', promptBoundary: 'reset', keyframeFit: 'reset',
 }
+
+/**
+ * The Edit Video page's Simple (spec 2026-11-28 §Simple and Advanced): the model, the clip
+ * and its probed facts, the task, its words and the versions show; everything else is reset.
+ */
+const EDIT_VIDEO_KEPT = new Set<keyof VideoGenerationParams>([
+  'prompt', 'mode', 'videoModel', 'h3Checkpoint', 'prismCompact', 'turbo', 'ref2vTurbo', 'vramMode', 'budgetMp',
+  'editSource', 'editSourceWidth', 'editSourceHeight', 'editSourceFrames', 'editSourceHasAudio', 'editSourceFps',
+  'editVideoTask', 'editKind', 'versions', 'editGroup', 'editFrom',
+  // Mark an area: Where shows in both modes; the mark and its settings are stamped at Generate from the canvas
+  'editWhere', 'editTrack', 'editKeys', 'editMarkFollow', 'editGrow', 'editSoft',
+  // New sound's own inputs show in both modes (spec 2026-11-30)
+  'editMusic', 'editSoundMix', 'editSoundKeep',
+  // Swap face: the faces found and the two checkboxes show in both modes; the tuning is Advanced's
+  'editSwapFaces', 'editSwapKeep',
+])
+export const EDIT_VIDEO_KEYS = Object.fromEntries(
+  Object.keys(VIDEO_KEYS).map((k) => [k, EDIT_VIDEO_KEPT.has(k as keyof VideoGenerationParams) ? 'kept' : 'reset']),
+) as Record<keyof VideoGenerationParams, Place>
 
 export function simpleImageValues(w: WorkflowDefinition): Partial<GenerationParams> {
   return {
@@ -87,7 +112,6 @@ export function simpleImageValues(w: WorkflowDefinition): Partial<GenerationPara
     tiledVaeDecode: false,
     tiledVaeTileSize: undefined,
     krea2Nsfw: 'patch',
-    krea2KromaStrength: KREA2_KROMA_DEFAULT,
     krea2ProjectorStrength: w.defaultParams.krea2ProjectorStrength,
   }
 }
@@ -100,7 +124,7 @@ export function simpleVideoMode(mode: VideoGenerationParams['mode']): SimpleVide
   return SIMPLE_VIDEO_MODES.includes(mode) ? (mode as SimpleVideoMode) : 't2v'
 }
 
-export function simpleVideoValues(p: VideoGenerationParams, opts: { motionReady: boolean; realismReady?: boolean }): Partial<VideoGenerationParams> {
+export function simpleVideoValues(p: VideoGenerationParams, opts: { motionReady: boolean; realismReady?: boolean; matteReady?: boolean }): Partial<VideoGenerationParams> {
   return {
     mode: simpleVideoMode(p.mode),
     endImage: undefined,
@@ -111,8 +135,11 @@ export function simpleVideoValues(p: VideoGenerationParams, opts: { motionReady:
     h3Scheduler: undefined,
     refVideos: undefined,
     refAudios: undefined,
+    refAudioRoles: undefined,
     refHiFi: false,
     singleShot: false,
+    refMod: undefined,
+    refModTokens: undefined,
     seedHunt: false,
     // The Enhance panel's choices also shape LTX's negative prompt (ltx23.ts). Simple pins them on
     // purpose to what the writer is told (simpleLtxSettings, video-picks.ts) — keep the two equal:
@@ -126,22 +153,52 @@ export function simpleVideoValues(p: VideoGenerationParams, opts: { motionReady:
     motionLora: opts.motionReady,
     motionIcLora: undefined, motionIcLoraStrength: undefined,
     // Edit and Director data: inert once mode is mapped, cleared so nothing reads a stale source
-    editSource: undefined, editKind: undefined, editSourceWidth: undefined, editSourceHeight: undefined,
-    editSourceFrames: undefined, editSourceHasAudio: undefined, editJoin: undefined, editPictures: undefined,
-    editPictureRoles: undefined, editSwapFace: undefined, editFaceChecked: undefined, editFirstFrame: undefined,
+    editSource: undefined, editKind: undefined, editVideoTask: undefined, versions: undefined, editGroup: undefined, editFrom: undefined, editSourceWidth: undefined, editSourceHeight: undefined,
+    editSourceFrames: undefined, editSourceHasAudio: undefined, editSourceFps: undefined, editJoin: undefined, editPictures: undefined,
+    editPictureRoles: undefined, editSwapFace: undefined, editSwapFaces: undefined, editSwapKeep: undefined, editSwapTune: undefined, editFaceChecked: undefined, editFirstFrame: undefined,
     editDescribeWith: undefined, editPictureNotes: undefined, editFollow: undefined,
+    editWhere: undefined, editTrack: undefined, editKeys: undefined, editMarkFollow: undefined, editGrow: undefined, editSoft: undefined,
+    editMusic: undefined, editSoundMix: undefined, editSoundKeep: undefined,
+    editEngine: undefined, editMatchColour: undefined, editCarry: undefined, editKeepFrames: undefined,
     timeline: undefined, promptBoundary: undefined, keyframeFit: undefined,
     // undefined = each builder's own default (H3: off; LTX keeps RIFE on)
     rife: undefined,
     filmGrain: undefined,
     // H3's realism adapter is on whenever its LoRA is installed, like the motion LoRA (video-form-context).
     realismLora: opts.realismReady === true,
+    matteSkin: opts.matteReady === true,
     sharpen: undefined,
     upscale: undefined,
     swapFaces: undefined,
     lora1: '', lora2: '', lora3: '', lora4: '',
     lora1Strength: undefined, lora2Strength: undefined, lora3Strength: undefined, lora4Strength: undefined,
     seed: -1,
+  }
+}
+
+/**
+ * What Simple renders an edit with: every hidden setting unset (each builder's own default:
+ * Exactly, Seamless joins, no first frame, no descriptions, no finishing switches), no LoRAs,
+ * a new seed, no face swap after the edit, and only the task's own picture (slot 0).
+ */
+export function simpleEditVideoValues(p: VideoGenerationParams, opts: { realismReady?: boolean; matteReady?: boolean }): Partial<VideoGenerationParams> {
+  // Simple renders Exactly, so the task is read without Advanced's Loosely.
+  const task = videoEditTaskById(videoEditTaskOf({ editVideoTask: p.editVideoTask, editKind: p.editKind, editFirstFrame: p.editFirstFrame }))
+  const own = <T>(slots: T[] | undefined) => (task.picture ? slots?.slice(0, 1) : undefined)
+  return {
+    ...Object.fromEntries(Object.entries(EDIT_VIDEO_KEYS).filter(([, place]) => place === 'reset').map(([k]) => [k, undefined])),
+    seed: -1,
+    lora1: '', lora2: '', lora3: '', lora4: '',
+    editSwapFace: false,
+    // H3's realism adapter is on whenever its LoRA is installed, as on Generate Video.
+    realismLora: opts.realismReady === true,
+    matteSkin: opts.matteReady === true,
+    editPictures: own(p.editPictures),
+    editPictureRoles: own(p.editPictureRoles),
+    // Swap person's face swap afterwards is always on (owner, 2026-11-30): its picture's face check stays.
+    ...(task.id === 'swap-person' ? { editFaceChecked: p.editFaceChecked } : {}),
+    // Follow an edited frame shows its frame in Simple (spec 2026-11-30 part 3); Standard with the match on.
+    ...(task.firstFrame ? { editFirstFrame: p.editFirstFrame } : {}),
   }
 }
 
@@ -162,8 +219,7 @@ export function advancedImageReasons(incoming: Partial<GenerationParams>, w: Wor
   if (incoming.tiledVaeDecode) r.push('tiled decoding')
   // A preset switch keeps other families' fields (switchPresetParams spreads them), so only the family's own count.
   if (w.loraFamily === 'krea2' && (
-      (incoming.krea2Nsfw && incoming.krea2Nsfw !== 'patch') ||
-      (incoming.krea2KromaStrength !== undefined && incoming.krea2KromaStrength !== KREA2_KROMA_DEFAULT) ||
+      incoming.krea2Nsfw === 'off' || // a saved 'kroma' (removed in 2.2.0) renders as the patch, Simple's own default
       (incoming.krea2ProjectorStrength !== undefined && incoming.krea2ProjectorStrength !== w.defaultParams.krea2ProjectorStrength))) {
     r.push('NSFW settings')
   }
@@ -175,7 +231,6 @@ export function advancedImageReasons(incoming: Partial<GenerationParams>, w: Wor
 
 export function advancedVideoReasons(incoming: Partial<VideoGenerationParams>, huntCount = 0): string[] {
   const r: string[] = []
-  if (incoming.mode === 'edit') r.push('Edit video')
   if (incoming.mode === 'director') r.push('Director')
   if (incoming.endImage) r.push('an end frame')
   if (incoming.keyframes && Object.values(incoming.keyframes).some(Boolean)) r.push('keyframes')
@@ -184,8 +239,29 @@ export function advancedVideoReasons(incoming: Partial<VideoGenerationParams>, h
   if (incoming.refHiFi) r.push('high-fidelity references')
   if (incoming.singleShot) r.push('one continuous shot')
   if (incoming.faceId) r.push('identity lock')
-  if (incoming.filmGrain || incoming.realismLora || incoming.sharpen || incoming.upscale || incoming.swapFaces) r.push('finishing touches')
+  if (incoming.refMod) r.push('a RefMod')
+  if (incoming.filmGrain || incoming.realismLora || incoming.matteSkin || incoming.sharpen || incoming.upscale || incoming.swapFaces) r.push('finishing touches')
   if (incoming.seedHunt || huntCount > 1) r.push('several takes')
+  return once(r)
+}
+
+/** Why an edit arriving on the Edit Video page (Regenerate, a link) needs Advanced; [] = Simple renders it. */
+export function advancedEditVideoReasons(incoming: Partial<VideoGenerationParams>): string[] {
+  const r: string[] = []
+  if (incoming.editFollow === 'loose') r.push('following the clip loosely')
+  // An edited first frame is Simple's own since part 3 (Follow an edited frame); its Advanced-only settings are not.
+  if (incoming.editEngine === 'viggle') r.push('the Viggle engine')
+  if (incoming.editMatchColour === false) r.push('no colour match')
+  if (incoming.editSwapTune && Object.keys(incoming.editSwapTune).length) r.push('swap settings')
+  if (incoming.editDescribeWith || incoming.editPictureNotes?.some(has)) r.push('picture descriptions')
+  // Simple keeps only the task's own picture, in slot 0.
+  const task = videoEditTaskById(videoEditTaskOf({ editVideoTask: incoming.editVideoTask, editKind: incoming.editKind, editFirstFrame: incoming.editFirstFrame }))
+  if (incoming.editPictures?.some((f, slot) => f && !(task.picture && slot === 0))) r.push('pictures')
+  if ([incoming.lora1, incoming.lora2, incoming.lora3, incoming.lora4].some(has)) r.push('LoRAs')
+  if (incoming.editJoin === 'fast') r.push('fast joins')
+  if (incoming.refMod) r.push('a RefMod')
+  // The realism adapter is not one: Simple turns it on whenever it is installed.
+  if (incoming.filmGrain || incoming.sharpen || incoming.upscale || incoming.rife || incoming.swapFaces) r.push('finishing touches')
   return once(r)
 }
 

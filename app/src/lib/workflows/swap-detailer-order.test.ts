@@ -117,16 +117,20 @@ describe('face detailer runs with, and before, the face swap', () => {
     it(`${wf.id}: forces the detailer on even when explicitly disabled, if swapping`, () => {
       // Honouring `detailer: false` here would hand the user the 3/12 config.
       // The toggle is a preference; this is a workaround for a live bug.
+      // Qwen Edit is the exception: its switch is always the user's (owner 2026-12-09).
       const g = wf.buildPrompt(withSwap({ detailer: false }))
-      expect(g['det:face'], 'detailer forced on for a swap').toBeDefined()
+      if (wf.id === 'qwen21-edit') expect(g['det:face'], 'Qwen Edit honours the switch').toBeUndefined()
+      else expect(g['det:face'], 'detailer forced on for a swap').toBeDefined()
       expect(g['swap:mask']).toBeDefined()
     })
 
     it(`${wf.id}: still honours a disabled detailer with no swap`, () => {
       // The override must be scoped to the swap, not a silent removal of the
-      // user's control over a feature they turned off.
+      // user's control over a feature they turned off. Qwen Turbo and Base are the exception: their
+      // detailer is always on (without it the NEXT Krea2 detailer render was poisoned, 9/9). Qwen Edit honours it.
       const g = wf.buildPrompt(base({ detailer: false }))
-      expect(g['det:face']).toBeUndefined()
+      if (wf.loraFamily === 'qwen21' && wf.id !== 'qwen21-edit') expect(g['det:face'], 'Qwen keeps its detailer').toBeDefined()
+      else expect(g['det:face']).toBeUndefined()
       expect(g['swap:mask']).toBeUndefined()
     })
   }

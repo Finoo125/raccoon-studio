@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { swapFacesFor } from './video-edit-tasks'
 import {
   appendVideoFaceSwap,
   buildDetectFacesPrompt,
@@ -8,7 +9,16 @@ import {
   validateCharacters,
   DETECT_FACES_NODE,
   buildDetectPictureFacesPrompt,
+  buildEditVideoSwapPrompt,
+  sharpenModel,
+  editSwapModel,
+  VIDEO_SWAP_FILE_NODE,
   isNoFaceError,
+  swapTweakParams,
+  keptBands,
+  swapRowNumbers,
+  parseSwapReport,
+  reportFileOf,
   MAX_SWAP_CHARACTERS,
   OCCLUSION_OFF,
   VIDEO_SWAP_NODE,
@@ -17,6 +27,7 @@ import {
 } from './video-face-swap'
 import { H3_RIFE_FPS } from './minimax-h3'
 import type { ComfyUIPrompt } from '@/types/comfyui'
+import type { VideoGenerationParams } from '@/types/video-workflow'
 
 const CLIP: VideoSource = { file: 'MinimaxH3/2026-09-07/clip.mp4', location: 'output' }
 const ALICE: SwapCharacter = { reference: 'ref_0.png', faceModel: 'alice.safetensors' }
@@ -328,5 +339,136 @@ describe('isNoFaceError', () => {
     expect(isNoFaceError(new Error('ComfyUI: RaccoonDetectFaces: no face found in this frame — scrub to one'))).toBe(true)
     expect(isNoFaceError(new Error('Timed out waiting for ComfyUI'))).toBe(false)
     expect(isNoFaceError('no face found')).toBe(false)
+  })
+})
+
+describe('buildEditVideoSwapPrompt', () => {
+  const clip = { file: 'video/EditVideo/a b.mp4', location: 'output' } as const
+  const base = { mode: 'edit', editSource: 'video/EditVideo/a b.mp4 [output]', editSwapFaces: { clip: 'video/EditVideo/a b.mp4 [output]', faces: [{ reference: 'r0.png', faceModel: 'anna.safetensors' }, { reference: 'r1.png' }] } } as VideoGenerationParams
+  it("keeps the original when covered or turned, by default, with today's limits", () => {
+    const n = buildEditVideoSwapPrompt(clip, base, 'xseg_1.onnx')['evs:swap'].inputs
+    expect(n).toMatchObject({ clip: 'video/EditVideo/a b.mp4 [output]', gate: true, gate_score: 0.65, gate_yaw: 37, gate_fade: 0.25, occlusion: 'xseg_1.onnx', pixel_boost: '512x512', identity: 0.5, match_threshold: 0.3, smooth: 0.4, min_score: 0.4 })
+    expect(n.filename_prefix).toMatch(/^video\/EditVideo\/.*FaceSwap_$/)
+  })
+  it('maps each checkbox off to a limit that never triggers, and both off to no gate', () => {
+    const off = (keep: { covered: boolean; turned: boolean }) => buildEditVideoSwapPrompt(clip, { ...base, editSwapKeep: keep })['evs:swap'].inputs
+    expect(off({ covered: false, turned: true })).toMatchObject({ gate: true, gate_score: 0, gate_yaw: 37 })
+    expect(off({ covered: true, turned: false })).toMatchObject({ gate: true, gate_score: 0.65, gate_yaw: 180 })
+    expect(off({ covered: false, turned: false }).gate).toBe(false)
+  })
+  it('wires only faces with a replacement', () => {
+    const wf = buildEditVideoSwapPrompt(clip, base)
+    expect(wf['evs:swap'].inputs).toHaveProperty('reference_1'); expect(wf['evs:swap'].inputs).not.toHaveProperty('reference_2')
+  })
+  it('never names an occluder or swap model that is not given', () => {
+    const n = buildEditVideoSwapPrompt(clip, { ...base, editSwapTune: { occlusion: true } })['evs:swap'].inputs
+    expect(n.occlusion).toBe('off'); expect(n).not.toHaveProperty('swap_model')
+  })
+  it('emits the class the UI probes', () => {
+    expect(buildEditVideoSwapPrompt(clip, base)['evs:swap'].class_type).toBe(VIDEO_SWAP_FILE_NODE)
+  })
+  it('Sharper face restores at half strength with the restorer given, and is off by default', () => {
+    const sharp = { ...base, editSwapTune: { sharper: true } }
+    expect(buildEditVideoSwapPrompt(clip, sharp, undefined, 'GPEN-BFR-1024.onnx')['evs:swap'].inputs).toMatchObject({ restore: 'GPEN-BFR-1024.onnx', restore_strength: 0.5 })
+    // Off, or no restorer installed: the inputs are left out, so a node from before them still takes the graph.
+    expect(buildEditVideoSwapPrompt(clip, base, undefined, 'GPEN-BFR-1024.onnx')['evs:swap'].inputs).not.toHaveProperty('restore')
+    expect(buildEditVideoSwapPrompt(clip, sharp)['evs:swap'].inputs).not.toHaveProperty('restore')
+  })
+})
+describe('editSwapModel', () => {
+  const clip = { file: 'a.mp4', location: 'output' } as const
+  const base = { mode: 'edit', editSource: 'a.mp4 [output]', editSwapFaces: { clip: 'a.mp4 [output]', faces: [{ reference: 'r0.png', faceModel: 'anna.safetensors' }] } } as VideoGenerationParams
+  it('prefers inswapper (the likeness winner on video, turned heads too), then Hyperswap 1C, AlphaFace, anything', () => {
+    expect(editSwapModel(['alphaface_256.onnx', 'hyperswap_1c_256.onnx', 'inswapper_128.onnx'])).toBe('inswapper_128.onnx')
+    expect(editSwapModel(['alphaface_256.onnx', 'hyperswap_1c_256.onnx'])).toBe('hyperswap_1c_256.onnx')
+    expect(editSwapModel(['alphaface_256.onnx', 'hyperswap_1a_256.onnx'])).toBe('alphaface_256.onnx')
+    expect(editSwapModel(['x.onnx'])).toBe('x.onnx')
+    expect(editSwapModel([])).toBeUndefined()
+  })
+  it("names the default in the graph, and the panel's pick wins over it", () => {
+    expect(buildEditVideoSwapPrompt(clip, base, undefined, undefined, 'inswapper_128.onnx')['evs:swap'].inputs.swap_model).toBe('inswapper_128.onnx')
+    const picked = { ...base, editSwapTune: { swapModel: 'alphaface_256.onnx' } }
+    expect(buildEditVideoSwapPrompt(clip, picked, undefined, undefined, 'inswapper_128.onnx')['evs:swap'].inputs.swap_model).toBe('alphaface_256.onnx')
+  })
+})
+describe('sharpenModel', () => {
+  it('prefers GPEN-1024 (the measured one), else whatever GPEN is installed', () => {
+    expect(sharpenModel(['GPEN-BFR-512.onnx', 'GPEN-BFR-1024.onnx'])).toBe('GPEN-BFR-1024.onnx')
+    expect(sharpenModel(['GPEN-BFR-512.onnx'])).toBe('GPEN-BFR-512.onnx')
+    expect(sharpenModel([])).toBeUndefined()
+    expect(sharpenModel(null)).toBeUndefined()
+  })
+})
+describe('swapFacesFor', () => {
+  it('drops faces found on another clip', () => {
+    expect(swapFacesFor({ editSource: 'b.mp4', editSwapFaces: { clip: 'a.mp4', faces: [{ reference: 'r.png' }] } } as VideoGenerationParams)).toEqual([])
+  })
+})
+
+it("leaves today's graphs byte for byte", () => {
+  expect(buildVideoFaceSwapPrompt({ clip: CLIP, characters: [ALICE, BOB], occluder: 'xseg_1.onnx', swapModel: 'm.onnx', strict: false })).toMatchSnapshot()
+  expect(buildDetectPictureFacesPrompt('p.png', 'edit_face')).toMatchSnapshot()
+})
+
+describe('swapTweakParams', () => {
+  it('puts a new swap back on its source clip', () => {
+    const job = { mode: 'edit', editVideoTask: 'swap-face', editSource: 's.mp4 [output]', editFrom: 's.mp4 [output]', editGroup: 'g', editSwapFaces: { clip: 's.mp4 [output]', faces: [{ reference: 'r.png', faceModel: 'a' }] }, editSwapTune: { fadeSeconds: 0.5 } }
+    expect(swapTweakParams(job)).toMatchObject({ mode: 'edit', editSource: 's.mp4 [output]', editSwapTune: { fadeSeconds: 0.5 } })
+    expect(swapTweakParams(job)).not.toHaveProperty('editGroup')
+  })
+  it('reads an old dialog swap as having run without the keep-original check', () => {
+    const old = { clip: { file: 's.mp4', location: 'output' }, characters: [{ reference: 'r.png', sourceImage: 'p.png' }], pixelBoost: '768x768', smooth: 0, editGroup: 'g', editFrom: 's.mp4 [output]', editVideoTask: 'swap-face' }
+    expect(swapTweakParams(old)).toEqual({ mode: 'edit', videoModel: 'minimax-h3', editSource: 's.mp4 [output]', editVideoTask: 'swap-face',
+      editSwapFaces: { clip: 's.mp4 [output]', faces: [{ reference: 'r.png', sourceImage: 'p.png' }] }, editSwapKeep: { covered: false, turned: false },
+      editSwapTune: { pixelBoost: '768x768', smooth: 0, occlusion: false } })
+  })
+  it('restores the defaults for a swap made on them, which carries neither key', () => {
+    const job = { mode: 'edit', editVideoTask: 'swap-face', editFrom: 's.mp4 [output]', editSwapFaces: { clip: 'c.mp4', faces: [] } }
+    expect(swapTweakParams(job)).toMatchObject({ editSwapKeep: { covered: true, turned: true }, editSwapTune: {} })
+  })
+  it('is null for anything but a swap step', () => { expect(swapTweakParams({ mode: 'edit', editVideoTask: 'change' })).toBeNull() })
+})
+
+describe('kept report', () => {
+  it('turns kept stretches into bands with times', () => {
+    const [face] = keptBands({ fps: 24, frames: 240, faces: [{ slot: 1, swapped: 200, kept: [{ start: 96, end: 155, reason: 'turned' }] }] })
+    expect(face.line).toBe('Face 1: swapped on 200 of 240 frames')
+    expect(face.bands).toEqual([{ left: 40, width: 25, reason: 'turned', title: '0:04.0–0:06.5 · turned away' }])
+  })
+  it("names a face by its panel row when Don't-swap rows come first", () => {
+    const rows = swapRowNumbers([{ reference: 'a' }, { reference: 'b', faceModel: 'Anna' }, { reference: 'c', sourceImage: 'p.png' }])
+    expect(rows).toEqual([2, 3])
+    const r = { fps: 24, frames: 24, faces: [{ slot: 1, swapped: 1, kept: [] }, { slot: 2, swapped: 1, kept: [] }] }
+    expect(keptBands(r, rows).map((f) => f.line)).toEqual(['Face 2: swapped on 1 of 24 frames', 'Face 3: swapped on 1 of 24 frames'])
+  })
+  it('words each reason', () => {
+    const [face] = keptBands({ fps: 24, frames: 240, faces: [{ slot: 2, swapped: 0, kept: [{ start: 0, end: 23, reason: 'covered' }, { start: 24, end: 47, reason: 'absent' }] }] })
+    expect(face.bands.map((b) => b.title)).toEqual(['0:00.0–0:01.0 · something in front', '0:01.0–0:02.0 · not found'])
+  })
+  it('finds the report beside its clip', () => {
+    expect(reportFileOf('video/EditVideo/2026-12-01/1200-FaceSwap__00001_.mp4 [output]'))
+      .toEqual({ subfolder: 'video/EditVideo/2026-12-01', filename: '1200-FaceSwap__00001_.swap.json' })
+  })
+  it('accepts backslashes in the subfolder and returns forward slashes', () => {
+    expect(reportFileOf('video\\EditVideo\\2026-12-01/120000-FaceSwap__00001_.mp4 [output]'))
+      .toEqual({ subfolder: 'video/EditVideo/2026-12-01', filename: '120000-FaceSwap__00001_.swap.json' })
+  })
+  const real = { fps: 24.0, frames: 255, faces: [{ slot: 1, swapped: 207, kept: [{ start: 58, end: 88, reason: 'absent' }, { start: 201, end: 217, reason: 'covered' }] }] }
+  it('parses the real report unchanged', () => {
+    expect(parseSwapReport(real)).toEqual(real)
+    expect(parseSwapReport({ ...real, faces: [] })).toEqual({ ...real, faces: [] })
+  })
+  it.each([
+    ['a face without kept', { ...real, faces: [{ slot: 1, swapped: 5 }] }],
+    ['a null face', { ...real, faces: [null] }],
+    ['frames 0', { ...real, frames: 0 }],
+    ['fps 0', { ...real, fps: 0 }],
+    ['an unknown reason', { ...real, faces: [{ slot: 1, swapped: 5, kept: [{ start: 1, end: 2, reason: 'blurry' }] }] }],
+    ['start after end', { ...real, faces: [{ slot: 1, swapped: 5, kept: [{ start: 9, end: 2, reason: 'turned' }] }] }],
+    ['end past the clip', { ...real, faces: [{ slot: 1, swapped: 5, kept: [{ start: 1, end: 255, reason: 'turned' }] }] }],
+    ['not an object', null],
+  ])('rejects %s', (_n, json) => { expect(parseSwapReport(json)).toBeNull() })
+  it('a clip at the output root has an empty subfolder', () => {
+    expect(reportFileOf('a.mp4')).toEqual({ subfolder: '', filename: 'a.swap.json' })
   })
 })

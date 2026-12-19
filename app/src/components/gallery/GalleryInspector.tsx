@@ -9,7 +9,10 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
-import MoviePickerDialog from './MoviePickerDialog'
+import AddToProjectMenu from '@/components/video-edit/AddToProjectMenu'
+import { galleryPath, openInVideoEditing, projectNameFor } from '@/components/video-edit/ways-in'
+import { useAddonLock } from '@/lib/addons/useAddonLock'
+import { VIDEO_EDITING_UNLOCK } from '@/lib/features/registry'
 import SendToVideoDialog from '@/components/generation/SendToVideoDialog'
 import FaceSwapDialog from '@/components/video/FaceSwapDialog'
 import { useGalleryStore } from '@/lib/gallery/store'
@@ -21,6 +24,7 @@ import { serializeGalleryLoras } from '@/lib/gallery/lora-transfer'
 import { galleryMetadataToGenerationParams, resolveWorkflowFromMetadata } from '@/lib/gallery/reuse-settings'
 import { editHref } from '@/lib/workflows/generate-link'
 import { PAGE_PATH, pageOf } from '@/lib/workflows/preset-families'
+import { VIDEO_PAGE_PATH } from '@/lib/workflows/video-page'
 import { useKiosk } from '@/app/providers'
 
 export default function GalleryInspector() {
@@ -33,7 +37,8 @@ export default function GalleryInspector() {
   // Full-size lightbox shown in front of the gallery when the preview is clicked.
   const [lightbox, setLightbox] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [movieOpen, setMovieOpen] = useState(false)
+  // Video Editing's ways in (board "Ways in"): only where Video Editing opens.
+  const videoEditing = !useAddonLock(VIDEO_EDITING_UNLOCK).locked
   const [swapOpen, setSwapOpen] = useState(false)
   const [sendVideoOpen, setSendVideoOpen] = useState(false)
   const [tagInput, setTagInput] = useState('')
@@ -304,7 +309,7 @@ export default function GalleryInspector() {
             <Button
               variant="outline"
               className="w-full h-11 text-sm font-semibold"
-              onClick={() => { setPrefill(editVideoPrefill(selected)); router.push('/generate-videos') }}
+              onClick={() => { setPrefill(editVideoPrefill(selected)); router.push(VIDEO_PAGE_PATH.edit) }}
             >
               <Wand2 className="h-4 w-4 mr-2" /> Edit video
             </Button>
@@ -336,12 +341,16 @@ export default function GalleryInspector() {
           )}
           {!isVideo && (
             <Button variant="outline" className="w-full h-11 text-sm font-semibold" onClick={handleEdit}>
-              <Pencil className="h-4 w-4 mr-2" /> Send to Photo Editor
+              <Pencil className="h-4 w-4 mr-2" /> Edit in Photo Editing
             </Button>
           )}
-          <Button variant="outline" className="w-full h-11 text-sm font-semibold" onClick={() => setMovieOpen(true)}>
-            <Clapperboard className="h-4 w-4 mr-2" /> Send to Movie Maker
-          </Button>
+          {videoEditing && isVideo && selected.dir && (
+            <Button variant="outline" className="w-full h-11 text-sm font-semibold"
+              onClick={() => { const p = galleryPath(selected); void openInVideoEditing([p], projectNameFor([p]), router).catch((e: Error) => toast.error(e.message)) }}>
+              <Clapperboard className="h-4 w-4 mr-2" /> Edit in Video Editing
+            </Button>
+          )}
+          {videoEditing && selected.dir && <AddToProjectMenu paths={[galleryPath(selected)]} className="w-full h-11 text-sm font-semibold" />}
           <div className={`grid ${isVideo ? 'grid-cols-4' : 'grid-cols-5'} gap-2`}>
             <Button
               variant="outline"
@@ -518,7 +527,6 @@ export default function GalleryInspector() {
       title="Delete this item?" description="This permanently removes the file from disk and cannot be undone."
       confirmLabel="Delete" destructive onConfirm={() => void handleDelete()}
     />
-    <MoviePickerDialog open={movieOpen} onOpenChange={setMovieOpen} item={{ dir: selected.dir, filename: selected.filename }} />
     {/* The gallery holds filename and subfolder outright, so the clip is
         addressed from those rather than parsed back out of its player URL. */}
     <FaceSwapDialog

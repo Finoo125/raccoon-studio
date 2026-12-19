@@ -14,6 +14,8 @@
  */
 
 export const H3_EDIT_TOKEN_CAP = 72_500
+/** The longest part H3 renders: 15 s on the grid (its trained ceiling, `H3_EDIT_MAX_FRAMES`). A carried edit can be longer. */
+export const H3_PART_MAX_FRAMES = 362
 
 export type EditJoin = 'seamless' | 'fast'
 
@@ -61,13 +63,13 @@ export function planEditChunks(
   pictures = 0,
   follow: EditFollow = 'exact',
 ): EditChunk[] {
-  if (editTokens(total, cells, pictures, follow) <= H3_EDIT_TOKEN_CAP) return [{ start: 0, frames: total, overlap: 0 }]
+  if (total <= H3_PART_MAX_FRAMES && editTokens(total, cells, pictures, follow) <= H3_EDIT_TOKEN_CAP) return [{ start: 0, frames: total, overlap: 0 }]
   // In grid steps: a part is 17k+5 frames, the clip 17K+5, the overlap 17q+5.
   // n parts deliver 17(Σk) + 5 − 17q(n−1), so Σk = K + q(n−1) — always integral.
   const K = (total - 5) / 17
   const overlap = EDIT_JOIN_OVERLAP[join]
   const q = (overlap - 5) / 17
-  const kMax = Math.floor(((H3_EDIT_TOKEN_CAP - pictures * cells) / ((1 + SOURCE_SHARE[follow]) * cells) - 2) / 5)
+  const kMax = Math.min((H3_PART_MAX_FRAMES - 5) / 17, Math.floor(((H3_EDIT_TOKEN_CAP - pictures * cells) / ((1 + SOURCE_SHARE[follow]) * cells) - 2) / 5))
   if (kMax <= q + 1) throw new Error(`An edit part cannot fit ${cells} latent cells under the token cap`)
   const n = Math.ceil((K - q) / (kMax - q))
   const sum = K + q * (n - 1)

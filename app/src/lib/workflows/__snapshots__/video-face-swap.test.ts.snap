@@ -1,0 +1,134 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`leaves today's graphs byte for byte 1`] = `
+{
+  "vfs:load": {
+    "class_type": "LoadVideo",
+    "inputs": {
+      "file": "MinimaxH3/2026-09-07/clip.mp4 [output]",
+    },
+  },
+  "vfs:model1": {
+    "class_type": "ReActorLoadFaceModel",
+    "inputs": {
+      "face_model": "alice.safetensors",
+    },
+  },
+  "vfs:parts": {
+    "class_type": "GetVideoComponents",
+    "inputs": {
+      "video": [
+        "vfs:load",
+        0,
+      ],
+    },
+  },
+  "vfs:photo2": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "bob.png",
+    },
+  },
+  "vfs:ref1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "ref_0.png",
+    },
+  },
+  "vfs:ref2": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "ref_1.png",
+    },
+  },
+  "vfs:save": {
+    "class_type": "SaveVideo",
+    "inputs": {
+      "codec": "auto",
+      "filename_prefix": "video/FaceSwap/%year%-%month%-%day%/%hour%%minute%%second%-FaceSwap_",
+      "format": "auto",
+      "video": [
+        "vfs:video",
+        0,
+      ],
+    },
+  },
+  "vfs:swap": {
+    "_meta": {
+      "title": "Video face swap",
+    },
+    "class_type": "RaccoonVideoFaceSwap",
+    "inputs": {
+      "face_model_1": [
+        "vfs:model1",
+        0,
+      ],
+      "identity": 0.5,
+      "image": [
+        "vfs:parts",
+        0,
+      ],
+      "match_threshold": 0.3,
+      "min_score": 0.4,
+      "occlusion": "xseg_1.onnx",
+      "pixel_boost": "512x512",
+      "reference_1": [
+        "vfs:ref1",
+        0,
+      ],
+      "reference_2": [
+        "vfs:ref2",
+        0,
+      ],
+      "smooth": 0.4,
+      "source_image_2": [
+        "vfs:photo2",
+        0,
+      ],
+      "strict": false,
+      "swap_model": "m.onnx",
+    },
+  },
+  "vfs:video": {
+    "class_type": "CreateVideo",
+    "inputs": {
+      "audio": [
+        "vfs:parts",
+        1,
+      ],
+      "fps": [
+        "vfs:parts",
+        2,
+      ],
+      "images": [
+        "vfs:swap",
+        0,
+      ],
+    },
+  },
+}
+`;
+
+exports[`leaves today's graphs byte for byte 2`] = `
+{
+  "det:detect": {
+    "class_type": "RaccoonDetectFaces",
+    "inputs": {
+      "image": [
+        "det:load",
+        0,
+      ],
+      "max_faces": 1,
+      "min_score": 0.5,
+      "name_prefix": "edit_face",
+      "position": 0,
+    },
+  },
+  "det:load": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "p.png",
+    },
+  },
+}
+`;

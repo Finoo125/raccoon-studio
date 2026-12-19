@@ -16,6 +16,8 @@ describe('FLUX 3 Klein', () => {
 
   it('opens with the upsampler on (BFL: always run one)', () => {
     expect(kleinWorkflow.defaultParams.promptEnhancer).toBe(true)
+    // 1 MP + HiRes, not native 2 MP (owner 2026-12-06).
+    expect(kleinWorkflow.defaultParams).toMatchObject({ width: 832, height: 1216, upscale: true })
     expect(kleinWorkflow.enhancerFile).toBe(KLEIN_UPSAMPLER)
   })
 

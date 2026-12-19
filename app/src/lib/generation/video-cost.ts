@@ -51,7 +51,8 @@ export function renderUnits(workflowId: string | undefined, p: VideoGenerationPa
   // reference video (1.25x).
   const frames =
     p.mode === 'edit'
-      ? (p.editFollow === 'loose' ? 1.25 : 2) * (h3EditPlan(p)?.reduce((s, c) => s + c.frames, 0) ?? 0)
+      // New sound (spec 2026-11-30): its picture pinned, only the sound sampled — one plain pass, no anchored guide.
+      ? (p.editVideoTask === 'new-sound' ? 1 : p.editFollow === 'loose' ? 1.25 : 2) * (h3EditPlan(p)?.reduce((s, c) => s + c.frames, 0) ?? 0)
       : h3FrameCount(h3ClampDuration(p.durationSeconds))
   return steps * frames * H3_BUDGET_MP[p.vramMode ?? 'high']
 }

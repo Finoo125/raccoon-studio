@@ -9,9 +9,7 @@ vi.mock('@/lib/film/progress', async (orig) => ({ ...(await orig<typeof import('
 
 import { GET, DELETE } from './route'
 import { POST as CANCEL } from './cancel/route'
-import { GET as PREVIEW } from './preview/route'
 import { submitFilmJob } from '@/lib/film/jobs'
-import { onFilmMessage, onFilmPreview } from '@/lib/film/progress'
 
 let dataDir: string
 let outputDir: string
@@ -66,7 +64,6 @@ describe('/api/film/v1/jobs/[id]', () => {
       expect((await GET(req('x'), ctx(id))).status).toBe(400)
       expect((await DELETE(req('x', 'DELETE'), ctx(id))).status).toBe(400)
       expect((await CANCEL(req('x', 'POST'), ctx(id))).status).toBe(400)
-      expect((await PREVIEW(req('x'), ctx(id))).status).toBe(400)
     }
   })
 
@@ -74,7 +71,6 @@ describe('/api/film/v1/jobs/[id]', () => {
     expect((await GET(req(UNKNOWN), ctx(UNKNOWN))).status).toBe(404)
     expect((await DELETE(req(UNKNOWN, 'DELETE'), ctx(UNKNOWN))).status).toBe(404)
     expect((await CANCEL(req(UNKNOWN, 'POST'), ctx(UNKNOWN))).status).toBe(404)
-    expect((await PREVIEW(req(UNKNOWN), ctx(UNKNOWN))).status).toBe(404)
   })
 
   it('DELETE removes the job and its folder', async () => {
@@ -91,19 +87,5 @@ describe('/api/film/v1/jobs/[id]', () => {
     const res = await CANCEL(req(job.id, 'POST'), ctx(job.id))
     expect(res.status).toBe(200)
     expect((await res.json()).job.status).toBe('cancelled')
-  })
-
-  it('preview: none → 204, then the latest frame', async () => {
-    const job = await aJob()
-    expect((await PREVIEW(req(job.id), ctx(job.id))).status).toBe(204)
-    queue = { queue_running: [[0, 'p1']], queue_pending: [] }
-    onFilmMessage({ type: 'executing', data: { prompt_id: 'p1', node: '5' } })
-    onFilmPreview(new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: 'image/jpeg' }))
-    const res = await PREVIEW(req(job.id), ctx(job.id))
-    expect(res.status).toBe(200)
-    expect(res.headers.get('Content-Type')).toBe('image/jpeg')
-    expect(res.headers.get('Cache-Control')).toBe('no-store')
-    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([0xff, 0xd8, 0xff]))
-    onFilmMessage({ type: 'executing', data: { prompt_id: 'p1', node: null } })
   })
 })

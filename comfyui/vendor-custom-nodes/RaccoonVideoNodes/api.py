@@ -11,6 +11,7 @@ from .camera import KEYS as CAM_KEYS
 from .environments import ENV_KEYS
 from .generation_core import generate_prompt
 from .generation_core import assemble_preview
+from .generation_core import finalize_text, writer_messages
 from .music import MUSIC_KEYS
 from .scenarios import SCENARIO_KEYS
 from .tensors import (
@@ -155,6 +156,32 @@ def register_routes():
         try:
             result = assemble_preview(body)
             return web.json_response(result)
+        except Exception as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=500)
+
+    # Film Studio (2026-12-10): the writer's messages as generate_stream would send them, for a writer outside
+    # ComfyUI, and that writer's answer through the same finalize. The add-on gate is Raccoon's Film API's job: these
+    # sit behind it there, as generate_stream sits behind the app's proxy gate.
+    @inst.routes.post("/rvn/messages")
+    async def messages_route(request):
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Invalid JSON"}, status=400)
+        try:
+            result = writer_messages(body)
+        except Exception as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=500)
+        return web.json_response(result, status=200 if result.get("ok") else 400)
+
+    @inst.routes.post("/rvn/finalize")
+    async def finalize_route(request):
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Invalid JSON"}, status=400)
+        try:
+            return web.json_response(finalize_text(body))
         except Exception as e:
             return web.json_response({"ok": False, "error": str(e)}, status=500)
 
@@ -427,7 +454,7 @@ def register_routes():
             return web.json_response({"ok": False, "error": str(e)}, status=500)
 
     print(
-        "[RaccoonVideo] routes: /rvn/generate_stream, /rvn/assemble_preview, /rvn/options, /rvn/kill, "
+        "[RaccoonVideo] routes: /rvn/generate_stream, /rvn/assemble_preview, /rvn/messages, /rvn/finalize, /rvn/options, /rvn/kill, "
         "/rvn/set_backend, /rvn/scan_models, /rvn/health, /rvn/list_images, "
         "/rvn/set_input_folder, /rvn/image_info, /rvn/thumb, /rvn/preview_b64, "
         "/rvn/lora_keycounts, /rvn/lora_list, /rvn/get_scenario, /rvn/save_scenario"

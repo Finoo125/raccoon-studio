@@ -63,7 +63,9 @@ export function selectionIsStale(
  * so the leaf is what gets compared.
  */
 export function fileInstalled(file: string, available: string[]): boolean {
-  return available.some((n) => n === file || n.replace(/\\/g, '/').endsWith('/' + file))
+  // Either separator on both sides: ComfyUI lists `sub\x` on Windows, and a name may carry its own `sub/x`.
+  const f = file.replace(/\\/g, '/')
+  return available.some((n) => { const m = n.replace(/\\/g, '/'); return m === f || m.endsWith('/' + f) })
 }
 
 /**

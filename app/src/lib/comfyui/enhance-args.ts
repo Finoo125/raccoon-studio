@@ -1,6 +1,6 @@
 import { isLtxWorkflow } from '@/lib/workflows/video-index'
 import {
-  compactRefRoles, compactRefs, h3ClampDuration, h3FrameCount, h3Keyframes, h3RefCount, h3Task, H3_FPS,
+  compactAudioRoles, compactRefRoles, compactRefs, h3ClampDuration, h3FrameCount, h3Keyframes, h3RefCount, h3RefModActive, h3RefModRoute, h3Task, H3_FPS,
 } from '@/lib/workflows/minimax-h3'
 import type { EnhanceArgs } from './useCinematicEnhance'
 import type { EnhanceSettingsValues } from './enhance-settings'
@@ -59,6 +59,16 @@ export function buildEnhanceArgs({
   settings, params, workflowId, imageB64, endImageB64 = '', continueFrameB64 = '', directorImages = [],
   keyframeImages = [],
 }: EnhanceArgsInput): EnhanceArgs {
+  // A RefMod renders Text, Image and First/Last through reference mode, where the pictures are keyframes that Qwen
+  // never sees: the writer is told that render, as Keyframes does, or it binds a <Picture 1> nothing carries.
+  // Their pictures are the ones already read for the i2v slots (the form reads keyframes only in reference mode).
+  if (!isLtxWorkflow(workflowId) && params.mode !== 'ref2v' && h3RefModRoute(params) !== params) {
+    params = h3RefModRoute(params)
+    keyframeImages = [
+      ...(params.keyframes?.start && imageB64 ? [{ slot: 'start' as const, b64: imageB64 }] : []),
+      ...(params.keyframes?.end && endImageB64 ? [{ slot: 'end' as const, b64: endImageB64 }] : []),
+    ]
+  }
   // `edit` is H3-only and Enhance is off in it; LTX can never be handed one,
   // so the narrowing is for the type, not a reachable path.
   const task = isLtxWorkflow(workflowId) ? (params.mode === 'edit' ? 't2v' : params.mode) : h3Task(params)
@@ -73,6 +83,7 @@ export function buildEnhanceArgs({
     return b64 ? [{ ...k, b64 }] : []
   })
   const refContinuing = task === 'ref2v' && Boolean(params.continueFrom)
+  const audioRoles = compactAudioRoles(params.refAudios, params.refAudioRoles)
   return {
     model: settings.model,
     videoMode: task,
@@ -112,6 +123,9 @@ export function buildEnhanceArgs({
               ? { keyframes: shown.map((k) => ({ slot: k.slot, at_s: Math.round((k.frame / H3_FPS) * 100) / 100 })) }
               : {}),
             ...(refContinuing ? { continuing: true as const } : {}),
+            // Generate Audio's sound roles, numbered like <Audio N>: only when one is set, so a plain
+            // reference render's body stays as it was.
+            ...(audioRoles.some(Boolean) ? { audio_roles: audioRoles } : {}),
           }
         : undefined,
     environment: settings.environment,
@@ -139,6 +153,8 @@ export function buildEnhanceArgs({
     // RENDERS, not on what was read — the guides are in the graph even when a
     // picture failed to reach the writer.
     singleShot: params.singleShot === true || rendered.some((k) => k.slot !== 'start'),
+    // The writer still writes for the mode the user picked; only the graph routes through reference mode.
+    ...(!isLtxWorkflow(workflowId) && h3RefModActive(params) ? { refMod: true as const } : {}),
   }
 }
 
@@ -162,4 +178,28 @@ export function writeBlockReason(p: VideoGenerationParams, s: EnhanceSettingsVal
   if (p.mode === 'ref2v' && !h3RefCount(p)) return 'Add at least one reference first.'
   if (idea && !s.userIntent.trim()) return 'Describe your idea above first.'
   return null
+}
+
+/** Map the app-side args to the node route's snake_case body (the form's hook, and the Film API's H3 prompts). */
+export function toBody(args: EnhanceArgs): Record<string, unknown> {
+  return {
+    model_file: 'None',
+    mmproj_file: 'None (text-only)',
+    video_mode: args.videoMode,
+    image_b64: args.imageB64,
+    ref_counts: args.refCounts,
+    environment: args.environment,
+    scenario: args.scenario,
+    camera_move: args.camera,
+    music: args.music,
+    pov: args.pov,
+    pov_gender: args.povGender,
+    dialogue_tier: args.dialogueTier,
+    intensity: args.energy,
+    user_intent: args.userIntent,
+    duration_s: args.durationS,
+    video_model: args.videoModel,
+    single_shot: args.singleShot,
+    refmod: args.refMod,
+  }
 }

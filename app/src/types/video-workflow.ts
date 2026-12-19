@@ -1,10 +1,32 @@
 import type { ComfyUIPrompt } from './comfyui'
 import type { DirectorTimeline } from '@/lib/workflows/director-timeline'
+import type { VideoEditTaskId } from '@/lib/workflows/video-edit-tasks'
 
 /** Where a keyframe sits in an H3 reference render. See `h3KeyframeFrames`. */
 export type H3KeyframeSlot = 'start' | 'middle' | 'end'
 /** One keyframe picture: an input/ filename plus its pixel size for framing. */
 export interface H3Keyframe { image: string; width?: number; height?: number }
+
+/** A reference sound's job in H3 reference mode (`refAudioRoles`). */
+export type H3AudioRole = { kind: 'voice' } | { kind: 'line'; words: string; language: 'English' | 'German' }
+
+/** Edit Video's Mark an area: a frame the user marked (24 fps index), its still and its mask (input filenames, white = change). */
+export interface MarkKey { frame: number; image: string; mask: string }
+
+export interface EditSwapFace { reference: string; faceModel?: string; sourceImage?: string }
+export interface EditSwapTune {
+  coveredScore?: number
+  turnedDegrees?: number
+  fadeSeconds?: number
+  swapModel?: string
+  pixelBoost?: '512x512' | '768x768' | '1024x1024'
+  identity?: number
+  matchThreshold?: number
+  smooth?: number
+  occlusion?: boolean
+  /** Sharper face: a GPEN restore over each swapped face. */
+  sharper?: boolean
+}
 
 export interface VideoGenerationParams {
   /** → RaccoonVideoPrompt.confirmed_prompt (required, non-empty; ComfyUI rejects empty). */
@@ -97,6 +119,11 @@ export interface VideoGenerationParams {
    */
   refAudios?: (string | undefined)[]
   /**
+   * What each `refAudios` slot is FOR (Generate Audio's hand-offs): a voice's timbre, or an exact line H3
+   * reuses as it is (lip-synced). Data, not prompt text: the builder and the writer bind it (`h3TypedBriefBinding`).
+   */
+  refAudioRoles?: (H3AudioRole | undefined)[]
+  /**
    * MiniMax H3 `ref2v` only: pictures the clip must pass through — its first,
    * middle and last frame. Not references: no `<Picture N>`, no share of the
    * reference budget. Each filled slot is one core `MiniMaxH3AddGuide`, placed
@@ -104,6 +131,14 @@ export interface VideoGenerationParams {
    * without (owner folder `261002 - H3 Anker-Videos Test`).
    */
   keyframes?: Partial<Record<H3KeyframeSlot, H3Keyframe>>
+  /**
+   * MiniMax H3: a saved RefMod (Tools → Create RefMod), its face encode added to the reference tokens.
+   * Reference mode takes it as it is; Text, Image and First/Last render through reference mode with their
+   * pictures as keyframes (`h3RefModRoute`). Off by default (spec 2026-12-05: +0.028 ArcFace, under the +0.05 bar).
+   */
+  refMod?: string
+  /** The picked RefMod's reference tokens, for Edit's part planner. Set by the form from the list, never persisted. */
+  refModTokens?: number
   /**
    * `ref_image_size: 'max'` — the reference pipeline's 2048px short edge instead
    * of scaling each reference to the render's pixel area. Off by default.
@@ -132,6 +167,8 @@ export interface VideoGenerationParams {
    * prompt (`withRealismTrigger`).
    */
   realismLora?: boolean
+  /** H3 "Matte skin": the Realism Slider LoRA against oily skin (`H3_MATTE_LORA`). Same install gate as `realismLora`. */
+  matteSkin?: boolean
   /** Render-time negative-prompt inputs on the prompt node. */
   pov?: boolean
   povGender?: 'female' | 'male'
@@ -304,7 +341,32 @@ export interface VideoGenerationParams {
    * `vfx` = change something (vfx_edit LoRA), `style` = restyle (style_transfer
    * LoRA), `head` = swap head (head_swap LoRA).
    */
-  editKind?: 'vfx' | 'style' | 'head'
+  editKind?: 'vfx' | 'style' | 'head' | 'person'
+  /**
+   * Edit Video's task (`video-edit-tasks.ts`): the LoRA, the picture's role and the instruction follow it.
+   * Unset = a job from before tasks, rendered from `editKind` and the prompt as they are. Never `editTask`:
+   * that is the image form's, and the two param types are joined.
+   */
+  editVideoTask?: VideoEditTaskId
+  /** Edit Video: how many versions one Generate press makes (1–4). Same name and type as Edit Image's. */
+  versions?: number
+  /** Edit Video, stamped per job: the Generate press it belongs to, and the clip it was made from. */
+  editGroup?: string
+  editFrom?: string
+  /**
+   * Edit Video's Mark an area (spec 2026-11-29-edit-video-mark-area-design.md). `editWhere`, `editGrow` and
+   * `editSoft` share Edit Image's names and meaning (the two param types are joined); the rest are video-only.
+   * All are stamped per job at Generate from the canvas's marks.
+   */
+  editWhere?: 'whole' | 'area'
+  editGrow?: number
+  editSoft?: number
+  /** The followed mask clip (`RaccoonFollowMark`'s lossless copy), a LoadVideo value: '<path> [output]'. */
+  editTrack?: string
+  /** The marked frames and their masks, to bring the mark back on Regenerate. */
+  editKeys?: MarkKey[]
+  /** Whether `editTrack` was made with Follow it on. */
+  editMarkFollow?: boolean
   /** Probed off the source by `/api/video/probe`; no probe, no submit. */
   editSourceWidth?: number
   editSourceHeight?: number
@@ -312,6 +374,8 @@ export interface VideoGenerationParams {
   editSourceFrames?: number
   /** False for a clip with no audio stream — then H3's own soundtrack is kept. */
   editSourceHasAudio?: boolean
+  /** The source's own frame rate (probed); the tools' rules read it (Smoother motion needs 24 fps). */
+  editSourceFps?: number
   /**
    * How the parts of an edit too big for one render are joined (`h3EditPlan`):
    * `seamless` (default) freezes the previous part's last 39 frames at the head
@@ -319,6 +383,17 @@ export interface VideoGenerationParams {
    * seamless.
    */
   editJoin?: 'seamless' | 'fast'
+  /**
+   * Film API edits over a run of clips (Film Studio's long-video edits, 2026-12-09): a finished clip under output/
+   * whose last 39 frames and sound are frozen at the head of this edit, as Seamless parts carry each other; the edit
+   * drops them when it saves. The source then starts with the 39 frames those stand for.
+   */
+  editCarry?: string
+  /**
+   * A Film API window: the frames kept after the carried head (its clip's own length). The source holds the clip padded
+   * to H3's grid with its last frame, so the whole clip renders and the pad goes.
+   */
+  editKeepFrames?: number
   /**
    * Edit mode's pictures (input/ filenames), sparse by slot like `refImages` —
    * but their own field: a picture left in reference mode must never reach an
@@ -329,6 +404,11 @@ export interface VideoGenerationParams {
   editPictureRoles?: (string | undefined)[]
   /** Swap the face to the Person picture after the edit (default on). */
   editSwapFace?: boolean
+  /** Edit Video's Swap face: the faces found on `clip`. A face with no `faceModel` and no `sourceImage` = Don't swap. */
+  editSwapFaces?: { clip: string; faces: EditSwapFace[] }
+  /** Where the original stays; absent = both on. */
+  editSwapKeep?: { covered: boolean; turned: boolean }
+  editSwapTune?: EditSwapTune
   /**
    * The Person picture the form has checked HAS a face. The in-graph swap runs
    * only for exactly this file, so a faceless picture can never fail a render
@@ -337,6 +417,16 @@ export interface VideoGenerationParams {
   editFaceChecked?: string
   /** An edited first frame (input/ filename) for the FFP LoRA to carry through the clip. */
   editFirstFrame?: string
+  /** New sound (spec 2026-11-30): the music words; `prompt` holds the sounds. */
+  editMusic?: string
+  /** New sound: replace the clip's sound, or lay the new one under the original. Absent = replace. */
+  editSoundMix?: 'replace' | 'add'
+  /** New sound, Add: the original's volume, 0–1. Absent = 0.7. */
+  editSoundKeep?: number
+  /** Follow an edited frame (spec 2026-11-30 part 3): today's first-frame route, or Viggle Remake. Absent = standard. */
+  editEngine?: 'standard' | 'viggle'
+  /** Follow an edited frame, Standard: the in-graph colour match. Absent = on, for `editVideoTask: 'follow-frame'` only. */
+  editMatchColour?: boolean
   /**
    * Who describes Edit's pictures: 'builtin' (Krea2's Qwen3-VL-4B, a small
    * ComfyUI job) or 'ollama:<model>'. Unset = off. The description is what lets

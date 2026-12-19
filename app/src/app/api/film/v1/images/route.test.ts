@@ -13,6 +13,7 @@ vi.mock('@/lib/film/progress', async (orig) => ({ ...(await orig<typeof import('
 vi.mock('@/lib/movies/ffprobe', () => ({ probeMedia: vi.fn(async () => ({ ...hw.size, rotation: 0, durationSec: 0, videoDurationSec: 0, hasAudio: false, hasVideo: true })) }))
 
 import { POST } from './route'
+import { KREA_POLISH } from '@/lib/workflows/krea-polish'
 
 type Graph = Record<string, { class_type: string; inputs: Record<string, unknown> }>
 const KLEIN_BASE = 'flux3-image-klein-int8-convrot.safetensors'
@@ -20,8 +21,8 @@ const LISTS: Record<string, [string, string[]]> = {
   UNETLoader: ['unet_name', workflows.map((w) => w.baseModel)],
   CheckpointLoaderSimple: ['ckpt_name', []],
   LoraLoaderModelOnly: ['lora_name', workflows.flatMap((w) => (w.requiredLora ? [w.requiredLora] : []))],
-  VAELoader: ['vae_name', []],
-  CLIPLoader: ['clip_name', workflows.flatMap((w) => (w.enhancerFile ? [w.enhancerFile] : []))],
+  VAELoader: ['vae_name', ['qwen_image_vae.safetensors']],
+  CLIPLoader: ['clip_name', [...workflows.flatMap((w) => (w.enhancerFile ? [w.enhancerFile] : [])), 'qwen3vl_4b_fp8_scaled.safetensors']],
   UpscaleModelLoader: ['model_name', ['4x-UltraSharp.pth']],
   ReActorFaceSwap: ['swap_model', ['inswapper_128.onnx']],
 }
@@ -84,7 +85,7 @@ describe('POST /api/film/v1/images', () => {
     const { jobs } = await res.json()
     expect(jobs[0].recipe.engine).toBe('qwen21-edit')
     const g = nodes(prompts[0].prompt)
-    expect(g.find((n) => n.class_type === 'UNETLoader')?.inputs.unet_name).toBe('Qwen-Image-2.1-viggle-turbo-v0.3-6step-int8_convrot.safetensors')
+    expect(g.find((n) => n.class_type === 'UNETLoader')?.inputs.unet_name).toBe('qwen_image_2.1_turbo_int8_convrot.safetensors')
     expect(g.filter((n) => n.class_type === 'LoadImage').map((n) => n.inputs.image)).toEqual(['film/mara.png'])
     expect(String(g.find((n) => n.class_type === 'SaveImage')?.inputs.filename_prefix)).toMatch(new RegExp(`^film/${jobs[0].id}/`))
   })
@@ -111,6 +112,43 @@ describe('POST /api/film/v1/images', () => {
     const res = await images({ task: 'angle', source: 'film/a.png', seed: 1 })
     expect(res.status).toBe(409)
     expect((await res.json()).missing).toEqual([KLEIN_BASE])
+    expect(prompts).toHaveLength(0)
+  })
+
+  it('images: grain: false submits no film grain, Qwen edit and Krea 2, and the recipe says so', async () => {
+    comfy()
+    const grain = () => prompts.flatMap((p) => nodes(p.prompt)).filter((n) => n.class_type === 'Film Grain').length
+    expect((await images({ task: 'change', prompt: 'Change only the pose', source: 'film/a.png', seed: 5 })).status).toBe(201)
+    expect(grain()).toBe(1)
+    prompts = []
+    const res = await images({ task: 'change', prompt: 'Change only the pose', source: 'film/a.png', seed: 5, grain: false })
+    expect(res.status).toBe(201)
+    expect((await res.json()).jobs[0].recipe.request.grain).toBe(false)
+    expect((await images({ task: 'new', prompt: 'a kitchen', seed: 5, model: 'krea2-turbo', grain: false })).status).toBe(201)
+    expect(prompts).toHaveLength(2)
+    expect(grain()).toBe(0)
+  })
+
+  it('images: polish puts the Krea polish into every job of a Qwen picture, with its own seed', async () => {
+    comfy()
+    const res = await images({ task: 'change', prompt: 'Change only the pose', source: 'film/a.png', seed: 5, count: 2, polish: { words: 'a photo' } })
+    expect(res.status).toBe(201)
+    const { jobs } = await res.json()
+    expect(jobs.map((j: { recipe: { polish: unknown } }) => j.recipe.polish)).toEqual([KREA_POLISH, KREA_POLISH])
+    prompts.forEach((p, i) => {
+      const g = p.prompt
+      const polish = Object.entries(g).filter(([id, n]) => id.startsWith('polish:') && n.class_type === 'KSampler').map(([, n]) => n.inputs.seed)
+      expect(polish).toEqual([5 + i, 5 + i])
+      expect(nodes(g).find((n) => n.class_type === 'SaveImage')!.inputs.images).toEqual(['polish:grain', 0])
+      expect(nodes(g).find((n) => n.class_type === 'CLIPTextEncode' && n.inputs.text === 'a photo')).toBeDefined()
+    })
+  })
+
+  it('images: polish without UltraSharp is 409 with missing, nothing queued', async () => {
+    comfy({ ...LISTS, UpscaleModelLoader: ['model_name', []] })
+    const res = await images({ task: 'change', prompt: 'Change only the pose', source: 'film/a.png', seed: 5, polish: { words: 'a photo' } })
+    expect(res.status).toBe(409)
+    expect((await res.json()).missing).toEqual(['4x-UltraSharp.pth'])
     expect(prompts).toHaveLength(0)
   })
 
@@ -160,9 +198,12 @@ describe('POST /api/film/v1/images', () => {
     expect(pad?.inputs).toMatchObject({ left: 500, right: 500, top: 0, bottom: 0 })
   })
 
-  it('images: ComfyUI down is 502', async () => {
+  it('images: ComfyUI down is 502; a request wrong on its own is still 400', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('ECONNREFUSED') }))
     const res = await images({ task: 'new', prompt: 'x', seed: 1 })
     expect(res.status).toBe(502)
+    const bad = await images({ task: 'change', prompt: 'x', seed: 1, source: 'film/a.png', shape: 'canvas' })
+    expect(bad.status).toBe(400)
+    expect(await bad.json()).toEqual({ error: 'shape is for new only' })
   })
 })

@@ -129,6 +129,20 @@ describe('buildEnhanceArgs — reference counts', () => {
     ).toEqual(['prop', null])
   })
 
+  // Generate Audio's hand-offs: the writer keeps a voice a voice and an exact line word for word.
+  it('sends audio roles compacted like the sounds, only when one is set', () => {
+    expect(
+      args({
+        params: {
+          mode: 'ref2v',
+          refAudios: [undefined, 'voices/lines/x.wav'],
+          refAudioRoles: [{ kind: 'voice' }, { kind: 'line', words: 'Then we talk.', language: 'English' }],
+        },
+      }).refCounts?.audio_roles,
+    ).toEqual([{ kind: 'line', words: 'Then we talk.', language: 'English' }])
+    expect(args({ params: { mode: 'ref2v', refAudios: ['a.wav'] } }).refCounts).not.toHaveProperty('audio_roles')
+  })
+
   it.each(['t2v', 'i2v', 'director'] as const)(
     'leaves the counts undefined in %s, so no reference type is named',
     (mode) => {
@@ -346,5 +360,28 @@ describe('writeBlockReason', () => {
     expect(writeBlockReason({ ...T2V, mode: 't2v' }, { ...noIdea, model: '' }, { idea: false })).toBe('Pick a writer first.')
     expect(writeBlockReason({ ...T2V, mode: 'i2v', inputImage: undefined, endImage: undefined }, noIdea, { idea: false }))
       .toBe('Upload a start or end frame first.')
+  })
+})
+
+describe('RefMod (spec 2026-12-05)', () => {
+  const H3 = 'minimax-h3'
+  it('tells the H3 writer when a RefMod reaches the render', () => {
+    expect(args({ workflowId: H3, params: { refMod: 'anna' } }).refMod).toBe(true)
+    expect(args({ workflowId: H3 }).refMod).toBeUndefined()
+    expect(args({ workflowId: H3, params: { refMod: '' } }).refMod).toBeUndefined()
+  })
+  it('writes a routed Image render as the reference render it is: its picture a keyframe, never <Picture 1>', () => {
+    const a = args({ workflowId: H3, endImageB64: 'END', params: { mode: 'i2v', inputImage: 'a.png', refMod: 'anna' } })
+    expect(a.videoMode).toBe('ref2v')
+    expect(a.refCounts).toMatchObject({ images: 0, keyframes: [{ slot: 'start', at_s: 0 }] })
+    expect(a.imageB64).toEqual(['SEED-IMAGE'])
+    const fl = args({ workflowId: H3, endImageB64: 'END', params: { mode: 'i2v', inputImage: 'a.png', endImage: 'b.png', refMod: 'anna' } })
+    expect(fl.refCounts?.keyframes?.map((k) => k.slot)).toEqual(['start', 'end'])
+    expect(fl.imageB64).toEqual(['SEED-IMAGE', 'END'])
+    expect(fl.singleShot).toBe(true)
+  })
+  it('stays quiet for LTX and for a task that takes no RefMod', () => {
+    expect(args({ params: { refMod: 'anna' } }).refMod).toBeUndefined()
+    expect(args({ workflowId: H3, params: { refMod: 'anna', mode: 'edit', editVideoTask: 'new-sound' } }).refMod).toBeUndefined()
   })
 })

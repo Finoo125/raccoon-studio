@@ -18,9 +18,10 @@ import folder_paths
 # 'analyzer'" — pointing every reader at the wrong file. `__package__` is falsy
 # only when this really is being run outside the package (the tests do that).
 if __package__:
-    from . import analyzer, swap_math, swapper
+    from . import analyzer, enhancer, swap_math, swapper
 else:  # direct execution outside the package
     import analyzer
+    import enhancer
     import swap_math
     import swapper
 
@@ -37,24 +38,22 @@ _MODEL_DIRS = ('insightface', 'hyperswap', 'alphaface')
 def _analyser():
     global _ANALYSER
     if _ANALYSER is None:
-        buffalo = os.path.join(folder_paths.models_dir, 'insightface', 'models', 'buffalo_l')
+        buffalo = next((os.path.join(d, 'models', 'buffalo_l') for d in enhancer.model_dirs('insightface')
+                        if os.path.isdir(os.path.join(d, 'models', 'buffalo_l'))),
+                       os.path.join(folder_paths.models_dir, 'insightface', 'models', 'buffalo_l'))
         _ANALYSER = analyzer.Analyzer(buffalo)
     return _ANALYSER
 
 
 def _swap_model_files():
-    files = set()
-    for sub in _MODEL_DIRS:
-        d = os.path.join(folder_paths.models_dir, sub)
-        if os.path.isdir(d):
-            files.update(f for f in os.listdir(d) if f.endswith('.onnx'))
+    files = {f for sub in _MODEL_DIRS for f in enhancer.model_files(sub)}
     return sorted(files) or ['inswapper_128.onnx']
 
 
 def _resolve_model(filename):
     for sub in _MODEL_DIRS:
-        p = os.path.join(folder_paths.models_dir, sub, filename)
-        if os.path.exists(p):
+        p = enhancer.find_model(sub, filename)
+        if p:
             return p
     raise FileNotFoundError(f'swap model not found: {filename}')
 
@@ -100,13 +99,14 @@ def _source_face(face_model, source_image, where):
     return max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
 
 
-def _swap_face(frame, kps, session, cfg, boost, embedding, mask, occluder_path=None):
+def _swap_face(frame, kps, session, cfg, boost, embedding, mask, occluder_path=None, with_mask=False):
     """Align one face at boost resolution, pixel-boost swap it, paste it back.
 
     Returns the whole frame with that one face replaced, or None when the
     landmarks are too degenerate to fit an affine (the caller passes the frame
     through untouched). Compositing onto `frame` rather than the original is what
     lets a multi-face caller chain calls: each swap sees the previous one's work.
+    `with_mask`: (frame, HxW paste mask), so a restorer can stay inside the swap.
     """
     matrix = swap_math.estimate_affine(np.asarray(kps, dtype=np.float32), boost)
     if matrix is None:
@@ -124,7 +124,8 @@ def _swap_face(frame, kps, session, cfg, boost, embedding, mask, occluder_path=N
     warped = cv2.warpAffine(swapped, inverse, (w, h), borderMode=cv2.BORDER_REPLICATE)
     warped_mask = cv2.warpAffine(mask, inverse, (w, h))[:, :, np.newaxis]
     out = frame.astype(np.float32) * (1 - warped_mask) + warped.astype(np.float32) * warped_mask
-    return out.clip(0, 255).astype(np.uint8)
+    out = out.clip(0, 255).astype(np.uint8)
+    return (out, warped_mask[:, :, 0]) if with_mask else out
 
 
 class RaccoonPixelBoostSwap:

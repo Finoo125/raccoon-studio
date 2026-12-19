@@ -1,22 +1,27 @@
 'use client'
 
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { AlertTriangle, Play, Square, ChevronDown, ChevronUp, Loader2, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ExternalLink, Play, Square, ChevronDown, ChevronUp, Loader2, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { useConnectionStore } from '@/lib/comfyui/connection'
 
 type Status = 'checking' | 'online' | 'offline' | 'starting' | 'restarting' | 'updating'
 
-// Per-status chip styling for the segmented control.
+// The status light. Colour says the state; the word stays plain text while online.
 const STATUS_DISPLAY: Record<Status, { text: string; label: string; dot?: string }> = {
-  checking:   { text: 'text-muted-foreground', label: '…' },
-  online:     { text: 'text-green-500',   label: 'Online',      dot: 'bg-green-500' },
-  offline:    { text: 'text-destructive', label: 'Offline',     dot: 'bg-destructive' },
-  starting:   { text: 'text-amber-500',   label: 'Starting…' },
-  restarting: { text: 'text-sky-500',     label: 'Restarting…' },
-  updating:   { text: 'text-sky-500',     label: 'Repairing…' },
+  checking:   { text: 'text-muted-foreground', label: '…', dot: 'bg-muted-foreground/50' },
+  online:     { text: 'text-foreground',  label: 'Online', dot: 'bg-green-500 shadow-[0_0_0_3px_rgba(34,197,94,0.15)]' },
+  offline:    { text: 'text-destructive', label: 'Offline' },
+  starting:   { text: 'text-amber-500 bg-amber-500/10', label: 'Starting…' },
+  restarting: { text: 'text-sky-500 bg-sky-500/10',     label: 'Restarting…' },
+  updating:   { text: 'text-sky-500 bg-sky-500/10',     label: 'Repairing…' },
 }
+
+const CHIP = 'flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium'
+/** Shaped like the nav's icon-only System buttons, so the whole bar shares one button. */
+const ICON_BUTTON =
+  'flex h-9 items-center justify-center rounded-lg px-2 text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-35'
 
 interface DetectResult {
   url: string | null
@@ -217,9 +222,7 @@ export default function ComfyUIStatus({ className }: { className?: string }) {
     }
   }
 
-  if (status === 'checking') return null
-
-  // Dedicated controls sit to the LEFT of the status pill and are always present
+  // The controls sit to the RIGHT of the status light, under the bar's ComfyUI caption,
   // so the user can drive the ComfyUI instance regardless of the current state.
   const canStart = status === 'offline' && hasStartScript && busy === null
   // Not gated on hasPid: the launcher starts ComfyUI on a normal install, so the
@@ -236,69 +239,77 @@ export default function ComfyUIStatus({ className }: { className?: string }) {
   const sd = STATUS_DISPLAY[status]
 
   return (
-    <div className={cn('relative', className)}>
-      {/* One segmented control: status chip + contextual Start/Stop + Update */}
-      <div className="inline-flex items-center divide-x divide-border overflow-hidden rounded-lg border border-border bg-card/60 text-xs">
-        <span
-          className={cn('flex items-center gap-1.5 px-2.5 py-1.5 font-medium', sd.text)}
-          title={status === 'offline' ? (phaseMessage ?? undefined) : undefined}
+    <div className={cn('relative flex items-center gap-1', className)}>
+      {/* The status light. While ComfyUI starts, restarts or repairs, it is the button that shows the log. */}
+      {isTransitional ? (
+        <button
+          onClick={() => setLogsOpen((v) => !v)}
+          className={cn(CHIP, 'transition-[filter] hover:brightness-125', sd.text)}
+          title={logsOpen ? 'Hide the log' : 'Show the log'}
         >
-          {isTransitional ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-          ) : status === 'offline' ? (
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          ) : (
-            <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', sd.dot)} />
-          )}
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+          <span className="hidden lg:inline">{sd.label}</span>
+          {logsOpen
+            ? <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" />
+            : <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />}
+        </button>
+      ) : (
+        <span className={cn(CHIP, sd.text)} title={status === 'offline' ? (phaseMessage ?? undefined) : undefined}>
+          {status === 'offline'
+            ? <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            : <span className={cn('h-[7px] w-[7px] shrink-0 rounded-full', sd.dot)} />}
           <span className="hidden lg:inline">{sd.label}</span>
         </span>
+      )}
 
-        {canStart && (
-          <button
-            onClick={() => void handleStart()}
-            disabled={!canStart}
-            className="flex items-center gap-1 px-2.5 py-1.5 font-medium transition-colors hover:bg-muted disabled:opacity-40"
-            title={hasStartScript ? 'Start ComfyUI' : 'COMFYUI_START_SCRIPT not configured'}
-          >
-            <Play className="h-3 w-3" />
-            <span className="hidden lg:inline">Start</span>
-          </button>
-        )}
+      {/* Offline, Start is the one thing to do, so it is the one control in the accent colour. */}
+      {canStart && (
+        <button
+          onClick={() => void handleStart()}
+          className="mx-0.5 flex h-8 items-center gap-1.5 rounded-lg border border-primary/55 bg-primary/10 px-3 text-sm font-semibold text-[#ffa64d] transition-colors hover:bg-primary/20"
+          title="Start ComfyUI"
+        >
+          <Play className="h-3 w-3 fill-current" />
+          <span className="hidden lg:inline">Start</span>
+        </button>
+      )}
 
-        {(canStop || busy === 'stop') && (
-          <button
-            onClick={() => void handleStop()}
-            disabled={!canStop && busy !== 'stop'}
-            className="flex items-center gap-1 px-2.5 py-1.5 font-medium transition-colors hover:bg-muted disabled:opacity-40"
-            title="Stop ComfyUI"
-          >
-            {busy === 'stop' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Square className="h-3 w-3" />}
-            <span className="hidden lg:inline">Stop</span>
-          </button>
-        )}
+      {/* ComfyUI's own web interface (binds 127.0.0.1:8188), in a new tab. Only while it answers: offline,
+          the Start button takes this room, and with both the bar overflowed at 1920 px by 22 px. */}
+      {status === 'online' && (
+        <button
+          onClick={() => window.open(`http://${window.location.hostname}:8188`, '_blank', 'noopener,noreferrer')}
+          className={ICON_BUTTON}
+          aria-label="Open the ComfyUI web interface"
+          title="Open the ComfyUI web interface in a new tab"
+        >
+          <ExternalLink className="h-4 w-4" />
+        </button>
+      )}
 
-        {showRepair && (
-          <button
-            onClick={() => void handleRepair()}
-            disabled={busy !== null}
-            className="flex items-center gap-1 px-2.5 py-1.5 font-medium text-action transition-colors hover:bg-muted disabled:opacity-40"
-            title="Re-apply tested versions — reset ComfyUI and its custom nodes to the pinned revisions, then restart"
-          >
-            <RefreshCw className="h-3 w-3" />
-            <span className="hidden xl:inline">Repair</span>
-          </button>
-        )}
+      {(canStop || busy === 'stop') && (
+        <button
+          onClick={() => void handleStop()}
+          disabled={!canStop && busy !== 'stop'}
+          className={ICON_BUTTON}
+          aria-label="Stop ComfyUI"
+          title="Stop ComfyUI"
+        >
+          {busy === 'stop' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-[15px] w-[15px]" />}
+        </button>
+      )}
 
-        {isTransitional && (
-          <button
-            onClick={() => setLogsOpen((v) => !v)}
-            className="flex items-center px-2 py-1.5 text-muted-foreground transition-colors hover:bg-muted"
-            title="Toggle log"
-          >
-            {logsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          </button>
-        )}
-      </div>
+      {showRepair && (
+        <button
+          onClick={() => void handleRepair()}
+          disabled={busy !== null}
+          className={ICON_BUTTON}
+          aria-label="Repair ComfyUI"
+          title="Re-apply tested versions — reset ComfyUI and its custom nodes to the pinned revisions, then restart"
+        >
+          <RefreshCw className="h-4 w-4" />
+        </button>
+      )}
 
       {/* ── Boot/update log panel — floats as overlay, never affects layout ── */}
       {logsOpen && logLines.length > 0 && (

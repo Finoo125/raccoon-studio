@@ -14,7 +14,7 @@ export default function BackupPage() {
           <div>
             <h1 className="font-heading text-2xl font-bold tracking-tight leading-none">Backup &amp; Restore</h1>
             <p className="text-sm text-muted-foreground mt-1.5">
-              Your gallery, movie projects, favorites and tags, saved face models, settings and your
+              Your gallery, photo and video projects, favorites and tags, voices, saved face models and RefMods, settings and your
               prompt presets &amp; wildcards — one file, and all of it back after a reinstall
             </p>
           </div>

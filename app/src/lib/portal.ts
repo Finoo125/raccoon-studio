@@ -12,8 +12,11 @@ export const GUIDES: Record<string, string> = {
   '/generate': 'generate-image',
   '/edit-image': 'edit-image',
   '/generate-videos': 'generate-video',
+  '/edit-video': 'edit-video',
+  '/generate-audio': 'generate-audio',
   '/gallery': 'gallery',
   '/photo-editing': 'photo-editing',
+  '/video-editing': 'video-editing',
   '/models': 'models',
   '/tools': 'tools',
   '/backup': 'backup',
@@ -28,10 +31,13 @@ export const GUIDE_TITLES: Record<string, string> = {
   'better-pictures': 'Better pictures',
   'edit-image': 'Edit pictures',
   'generate-video': 'Your first video',
+  'edit-video': 'Edit a video',
+  'generate-audio': 'Make voices',
   director: 'Director timeline',
   models: 'Your first model',
   civitai: 'Civitai Browser',
   'photo-editing': 'Photo Editing',
+  'video-editing': 'Video Editing',
 }
 
 export function guideFor(pathname: string): string {

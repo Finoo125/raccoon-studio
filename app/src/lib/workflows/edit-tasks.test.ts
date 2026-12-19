@@ -1,8 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   CAMERA_AVOID, CAMERA_DEFAULT, EDIT_MODELS, EDIT_TASKS, EXPAND_FILL, KEEP_THE_REST, RELIGHT_DEFAULT, TASK_INSTRUCTIONS, arriving, cameraWords, editPad, editTaskById, snapTurn, turnLabel,
-  editTaskPrompt, jobFields, pickTask, relightWords, taskFallback, taskFields, taskOf, taskProblem,
-} from './edit-tasks'
+  editTaskPrompt, jobFields, pickTask, relightWords, taskFallback, taskFields, taskOf, taskProblem, linkTask } from './edit-tasks'
 import { QWEN21_BFS_PROMPT, QWEN21_SHEET_PROMPT } from './qwen21'
 import { getWorkflow, workflows } from './index'
 import type { GenerationParams } from '@/types/workflow'
@@ -16,7 +15,7 @@ describe('edit tasks', () => {
       weather: 'Keep the scene and people; change the time of day, weather or season as described, and light the whole scene to match.',
       relight: 'Keep the scene and people; change only the lighting as described.',
       sheet: QWEN21_SHEET_PROMPT,
-      'face-closeup': "A close-up portrait of this person's face, neutral light, looking at the camera.",
+      'face-closeup': "A close-up portrait of this person's face, soft even diffused light, matte natural skin, looking at the camera.",
     })
     expect(KEEP_THE_REST).toBe('Keep everything else exactly the same.')
   })
@@ -72,9 +71,11 @@ describe('edit tasks', () => {
   // Review Focus 1: a Character sheet saved before tasks existed renders the very same graph.
   it('renders an old Character sheet job byte for byte', () => {
     const w = getWorkflow('qwen21-edit')!
-    // detailer off: its seed is drawn per build, so two identical builds would differ there anyway
-    const p = { ...w.defaultParams, qwenReferences: ['a.png'], seed: 1, detailer: false, editChip: 'sheet', prompt: QWEN21_SHEET_PROMPT } as GenerationParams
+    // Qwen Edit runs the detailer by default, whose seed is drawn per build: pin Math.random so two builds compare.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const p = { ...w.defaultParams, qwenReferences: ['a.png'], seed: 1, editChip: 'sheet', prompt: QWEN21_SHEET_PROMPT } as GenerationParams
     expect(w.buildPrompt({ ...p, editTask: 'sheet' })).toStrictEqual(w.buildPrompt(p))
+    vi.restoreAllMocks()
   })
 })
 
@@ -292,5 +293,16 @@ describe('snapTurn / turnLabel', () => {
   })
   it('names the turn', () => {
     expect([0, 45, -90, 180, -135].map(turnLabel)).toEqual(['Front', '45° right', '90° left', 'Behind', '135° left'])
+  })
+})
+
+describe('a link names a task (?task=, Film Studio)', () => {
+  it('takes a task that starts from picture 1, nothing else', () => {
+    expect(linkTask('face-closeup')).toBe('face-closeup')
+    expect(linkTask('weather')).toBe('weather')
+    expect(linkTask('bfs')).toBeNull()
+    expect(linkTask('outfit')).toBeNull()
+    expect(linkTask('constructor')).toBeNull()
+    expect(linkTask(null)).toBeNull()
   })
 })

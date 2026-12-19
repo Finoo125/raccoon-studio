@@ -6,6 +6,8 @@ import { Clapperboard, ExternalLink, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import type { DirectorRun } from '@/types/director'
+import { useAddonLock } from '@/lib/addons/useAddonLock'
+import { VIDEO_EDITING_UNLOCK } from '@/lib/features/registry'
 
 export default function AssembleStep({
   run, onUpdated,
@@ -16,6 +18,8 @@ export default function AssembleStep({
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   const doneCount = run.beats.filter((b) => b.status === 'done').length
+  // The Director is its own add-on; the editor it assembles into may not be unlocked.
+  const canOpen = !useAddonLock(VIDEO_EDITING_UNLOCK).locked
 
   const assemble = async (navigate: boolean) => {
     setBusy(true)
@@ -25,7 +29,7 @@ export default function AssembleStep({
       if (!res.ok || !data.movieProjectId) throw new Error(data.error ?? 'Assembly failed')
       if (data.run) onUpdated(data.run)
       toast.success('Assembled into a Movie Maker project')
-      if (navigate) router.push(`/movie/${data.movieProjectId}`)
+      if (navigate) router.push(`/video-editing/${data.movieProjectId}`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Assembly failed')
     } finally {
@@ -43,11 +47,19 @@ export default function AssembleStep({
         </p>
       </div>
 
+      {!canOpen && (
+        <p className="text-xs text-muted-foreground">
+          Opening the project needs Video Editing, which is not unlocked here. The project is still made and opens there once it is.
+        </p>
+      )}
+
       {run.movieProjectId ? (
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="lg" onClick={() => router.push(`/movie/${run.movieProjectId}`)}>
-            <ExternalLink data-icon="inline-start" /> Open in Movie Maker
-          </Button>
+          {canOpen && (
+            <Button size="lg" onClick={() => router.push(`/video-editing/${run.movieProjectId}`)}>
+              <ExternalLink data-icon="inline-start" /> Open in Movie Maker
+            </Button>
+          )}
           <Button size="lg" variant="outline" disabled={busy} onClick={() => void assemble(false)}>
             {busy ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <Clapperboard data-icon="inline-start" />}
             Re-assemble
@@ -55,9 +67,9 @@ export default function AssembleStep({
         </div>
       ) : (
         <div>
-          <Button size="lg" disabled={busy || doneCount === 0} onClick={() => void assemble(true)}>
+          <Button size="lg" disabled={busy || doneCount === 0} onClick={() => void assemble(canOpen)}>
             {busy ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <Clapperboard data-icon="inline-start" />}
-            Assemble &amp; open in Movie Maker
+            {canOpen ? <>Assemble &amp; open in Movie Maker</> : 'Assemble'}
           </Button>
         </div>
       )}

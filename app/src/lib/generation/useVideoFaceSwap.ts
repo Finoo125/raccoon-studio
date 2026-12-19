@@ -7,9 +7,9 @@ import { awaitPromptOutputs } from '@/lib/comfyui/await-prompt'
 import { comboOptions } from '@/lib/models/installed'
 import {
   buildDetectFacesPrompt,
-  buildDetectPictureFacesPrompt,
   isNoFaceError,
   buildVideoFaceSwapPrompt,
+  MAX_SWAP_CHARACTERS,
   OCCLUSION_OFF,
   VIDEO_SWAP_NODE,
   type SwapCharacter,
@@ -34,13 +34,58 @@ export interface SwapCapabilities {
   swapModels: string[]
   /** Installed occlusion segmenters, `OCCLUSION_OFF` excluded. */
   occluders: string[]
+  /** Installed GPEN restorers, `off` excluded; null when the node has no `restore` input (ComfyUI not restarted since). */
+  restorers: string[] | null
 }
 
 const DETECT_NODE_ID = 'det:detect'
 
+/**
+ * Queue the face check on an input/ picture and hand back its prompt id. Through `/api/video/detect-faces`, which
+ * posts straight to ComfyUI at the front of the queue: the shared submit would unload H3 after an edit.
+ */
+export async function queueFaceCheck(image: string, namePrefix: string, opts: { maxFaces?: number; minScore?: number } = {}): Promise<string> {
+  const res = await fetch('/api/video/detect-faces', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image, namePrefix, ...opts }),
+  })
+  const out = (await res.json().catch(() => ({}))) as { prompt_id?: string; error?: string }
+  if (!res.ok || !out.prompt_id) throw new Error(out.error ?? `Face check failed (${res.status})`)
+  return out.prompt_id
+}
+
 function viewUrl(i: { filename: string; subfolder: string; type: string }): string {
   const q = new URLSearchParams({ filename: i.filename, subfolder: i.subfolder, type: i.type })
   return `/api/comfyui/view?${q}`
+}
+
+/**
+ * What this install can actually do, read off `/object_info` for one swap node.
+ *
+ * The same doctrine as every other model probe here: never offer a control
+ * that names a file which is not on disk. ComfyUI rejects the whole prompt at
+ * validation rather than degrading, and the user sees a bare "Generation
+ * failed" with no clue which of their choices caused it.
+ */
+export async function swapCapabilities(node: string = VIDEO_SWAP_NODE): Promise<SwapCapabilities> {
+  const empty: SwapCapabilities = { available: false, swapModels: [], occluders: [], restorers: null }
+  try {
+    const res = await fetch(`/api/comfyui/object_info/${node}`, { cache: 'no-store' })
+    if (!res.ok) return empty
+    const data = await res.json()
+    if (!data?.[node]) return empty
+    return {
+      available: true,
+      swapModels: comboOptions(data, node, 'swap_model'),
+      // The node lists `off` first and then whatever is installed, so the
+      // occluder download is discoverable without a second endpoint.
+      occluders: comboOptions(data, node, 'occlusion').filter((o) => o !== OCCLUSION_OFF),
+      restorers: data[node].input?.optional?.restore ? comboOptions(data, node, 'restore').filter((o) => o !== 'off') : null,
+    }
+  } catch {
+    return empty
+  }
 }
 
 /**
@@ -57,32 +102,8 @@ export function useVideoFaceSwap() {
   const clientId = useQueueStore((s) => s.clientId)
   const addJob = useQueueStore((s) => s.addJob)
 
-  /**
-   * What this install can actually do, read off `/object_info`.
-   *
-   * The same doctrine as every other model probe here: never offer a control
-   * that names a file which is not on disk. ComfyUI rejects the whole prompt at
-   * validation rather than degrading, and the user sees a bare "Generation
-   * failed" with no clue which of their choices caused it.
-   */
-  const probe = useCallback(async (): Promise<SwapCapabilities> => {
-    const empty: SwapCapabilities = { available: false, swapModels: [], occluders: [] }
-    try {
-      const res = await fetch(`/api/comfyui/object_info/${VIDEO_SWAP_NODE}`, { cache: 'no-store' })
-      if (!res.ok) return empty
-      const data = await res.json()
-      if (!data?.[VIDEO_SWAP_NODE]) return empty
-      return {
-        available: true,
-        swapModels: comboOptions(data, VIDEO_SWAP_NODE, 'swap_model'),
-        // The node lists `off` first and then whatever is installed, so the
-        // occluder download is discoverable without a second endpoint.
-        occluders: comboOptions(data, VIDEO_SWAP_NODE, 'occlusion').filter((o) => o !== OCCLUSION_OFF),
-      }
-    } catch {
-      return empty
-    }
-  }, [])
+  /** The in-memory swap node's capabilities (the Gallery dialog, Edit's Person picture). */
+  const probe = useCallback(() => swapCapabilities(VIDEO_SWAP_NODE), [])
 
   /**
    * Run the detector on one frame and hand back the crops it wrote.
@@ -109,8 +130,7 @@ export function useVideoFaceSwap() {
   /** Is there a face in this input/ picture? Edit's Person picture, before the swap is offered. */
   const detectPictureFace = useCallback(
     async (file: string): Promise<boolean> => {
-      const prompt = buildDetectPictureFacesPrompt(file, 'edit_face')
-      const promptId = await submitPrompt({ prompt, client_id: clientId, front: true })
+      const promptId = await queueFaceCheck(file, 'edit_face')
       try {
         // Queued at the front, but still behind the render ComfyUI is running —
         // an edit takes minutes — so wait as long as one can take.
@@ -121,7 +141,26 @@ export function useVideoFaceSwap() {
         throw e
       }
     },
-    [clientId],
+    [],
+  )
+
+  /**
+   * Every face in an input/ picture, as crops named `${namePrefix}_N` (Edit Video's Swap face: the player's frame).
+   * Up to four, at the swap's own detector floor; a picture with no face is `[]`, not an error.
+   */
+  const detectFacesInPicture = useCallback(
+    async (file: string, namePrefix: string): Promise<DetectedFace[]> => {
+      // At the front, like detectPictureFace: a running swap can take minutes, so wait as long as one can take.
+      const promptId = await queueFaceCheck(file, namePrefix, { maxFaces: MAX_SWAP_CHARACTERS, minScore: 0.4 })
+      try {
+        const outputs = await awaitPromptOutputs(promptId, { timeoutMs: 30 * 60_000 })
+        return (outputs[DETECT_NODE_ID]?.images ?? []).map((i) => ({ filename: i.filename, url: viewUrl(i) }))
+      } catch (e) {
+        if (isNoFaceError(e)) return []
+        throw e
+      }
+    },
+    [],
   )
 
   /** Queue the swap. Returns the prompt id; the queue takes it from there. */
@@ -159,5 +198,5 @@ export function useVideoFaceSwap() {
     [clientId, addJob],
   )
 
-  return { busy, probe, detectFaces, detectPictureFace, swapFaces }
+  return { busy, probe, detectFaces, detectPictureFace, detectFacesInPicture, swapFaces }
 }

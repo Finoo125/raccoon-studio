@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { presetOnlyLink, editHref, wrongPageLink } from './generate-link'
+import { presetOnlyLink, editHref, frameEditHref, wrongPageLink } from './generate-link'
 
 const q = (s: string) => new URLSearchParams(s)
 
@@ -33,6 +33,16 @@ describe('editHref', () => {
   it("a plain edit link keeps the user's edit model", () => {
     const p = new URLSearchParams(editHref('/x.png').split('?')[1])
     expect([p.get('ref'), p.get('workflow'), p.get('chip')]).toEqual(['/x.png', null, null])
+  })
+})
+
+// Edit Video's "Edit the first frame" (spec 2026-11-30 part 3): Edit Image on the frame, with the clip it came from.
+describe('frameEditHref', () => {
+  it('is an edit link carrying the clip', () => {
+    const href = frameEditHref('/api/comfyui/view?filename=f.png&type=input', 'video/a b.mp4 [output]')
+    const p = new URLSearchParams(href.slice('/edit-image?'.length))
+    expect(href.startsWith('/edit-image?')).toBe(true)
+    expect([p.get('ref'), p.get('clip'), p.get('workflow')]).toEqual(['/api/comfyui/view?filename=f.png&type=input', 'video/a b.mp4 [output]', null])
   })
 })
 

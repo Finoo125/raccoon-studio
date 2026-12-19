@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
+import { embedKey } from './embed'
 
 /**
  * Simple / Advanced — one per-browser preference shared by Generate Image,
@@ -9,12 +10,20 @@ import { toast } from 'sonner'
 export type UiMode = 'simple' | 'advanced'
 export const UI_MODE_KEY = 'raccoon-studio:ui-mode'
 /** A returning user has one of these; a new install has neither. */
-const SAVED_FORM_KEYS = ['raccoon-studio:generate-form', 'raccoon-studio:edit-image-form', 'raccoon-studio:generate-videos-form:v2']
+export const SAVED_FORM_KEYS = [
+  'raccoon-studio:generate-form', 'raccoon-studio:edit-image-form', 'raccoon-studio:generate-videos-form:v2', 'raccoon-studio:edit-video-form',
+  'raccoon-studio:generate-audio-form',
+]
 
 const valid = (v: unknown): v is UiMode => v === 'simple' || v === 'advanced'
 
-/** The mode a browser starts in: its stored choice, else Advanced for a returning user, else Simple. */
-export function firstUiMode(storage: Pick<Storage, 'getItem'>): UiMode {
+/**
+ * The mode a browser starts in: its stored choice, else Advanced for a returning user, else Simple. Film Studio's
+ * frame keeps its own `key` (lib/embed.ts) and starts from the normal choice, so switching there never flips a Raccoon tab.
+ */
+export function firstUiMode(storage: Pick<Storage, 'getItem'>, key = UI_MODE_KEY): UiMode {
+  const own = storage.getItem(key)
+  if (valid(own)) return own
   const stored = storage.getItem(UI_MODE_KEY)
   if (valid(stored)) return stored
   return SAVED_FORM_KEYS.some((k) => storage.getItem(k) !== null) ? 'advanced' : 'simple'
@@ -29,8 +38,8 @@ const listeners = new Set<() => void>()
 export function readUiMode(): UiMode {
   if (current) return current
   try {
-    current = firstUiMode(localStorage)
-    localStorage.setItem(UI_MODE_KEY, current)
+    current = firstUiMode(localStorage, embedKey(UI_MODE_KEY))
+    localStorage.setItem(embedKey(UI_MODE_KEY), current)
   } catch {
     current = 'advanced' // no storage: today's page
   }
@@ -39,7 +48,7 @@ export function readUiMode(): UiMode {
 
 export function setUiMode(mode: UiMode): void {
   current = mode
-  try { localStorage.setItem(UI_MODE_KEY, mode) } catch { /* unavailable */ }
+  try { localStorage.setItem(embedKey(UI_MODE_KEY), mode) } catch { /* unavailable */ }
   listeners.forEach((l) => l())
 }
 
@@ -47,7 +56,7 @@ function subscribe(onChange: () => void): () => void {
   listeners.add(onChange)
   // Another tab switched: follow it.
   const onStorage = (e: StorageEvent) => {
-    if (e.key === UI_MODE_KEY && valid(e.newValue)) {
+    if (e.key === embedKey(UI_MODE_KEY) && valid(e.newValue)) {
       current = e.newValue
       onChange()
     }

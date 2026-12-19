@@ -19,6 +19,21 @@ function deps(over: Partial<WriteDeps> = {}): WriteDeps {
 
 const noThink = { chat_template_kwargs: { enable_thinking: false } }
 
+describe('a write that is stopped', () => {
+  it('passes the signal to the writer call', async () => {
+    const ctl = new AbortController()
+    const seen: unknown[] = []
+    const over = {
+      ollama: async (_m: string, _x: unknown, o: { signal?: AbortSignal }) => { seen.push(o.signal); return 'a' },
+      openai: async (_b: string, _m: string, _x: unknown, _e: unknown, _k?: string, signal?: AbortSignal) => { seen.push(signal); return 'b' },
+      thinks: async () => false, lmsPort: () => 1234,
+    }
+    await writeWith('ollama:m', [], over, { signal: ctl.signal })
+    await writeWith('lmstudio:q/q.gguf', [], over, { signal: ctl.signal })
+    expect(seen).toEqual([ctl.signal, ctl.signal])
+  })
+})
+
 describe('writeWith', () => {
   it('runs the built-in writer in ComfyUI', async () => {
     const d = deps()
@@ -37,6 +52,15 @@ describe('writeWith', () => {
     const d = deps()
     await writeWith('lmstudio:Sulphur/pe/pe.gguf', msgs, d)
     expect(d.openai).toHaveBeenCalledWith('http://127.0.0.1:1234', 'Sulphur/pe/pe.gguf', msgs, { ttl: 5 })
+  })
+  it('a long write asks for 4096 tokens', async () => {
+    const d = deps()
+    await writeWith('lmstudio:S/pe/pe.gguf', msgs, d, { long: true })
+    expect(d.openai).toHaveBeenCalledWith('http://127.0.0.1:1234', 'S/pe/pe.gguf', msgs, { ttl: 5, max_tokens: 4096 })
+    await writeWith('ollama:qwen3.5:4b', msgs, d, { long: true })
+    expect(d.ollama).toHaveBeenCalledWith('qwen3.5:4b', msgs, { think: false, long: true })
+    await writeWith('server:sx:m', msgs, d, { long: true })
+    expect(d.openai).toHaveBeenLastCalledWith('http://10.0.0.2:5000', 'm', msgs, { ...noThink, max_tokens: 4096 }, undefined)
   })
   // Live 2026-10-10: three parallel requests to a cold LM Studio — the first loads the model, the other two 500 at once.
   it('queues LM Studio writes so a cold model loads once', async () => {

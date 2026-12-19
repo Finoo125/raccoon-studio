@@ -1,4 +1,4 @@
-import type { GenerationJob } from '@/lib/comfyui/queue'
+import type { GenerationJob, JobKind } from '@/lib/comfyui/queue'
 import { editTaskById, taskOf } from '@/lib/workflows/edit-tasks'
 import type { GenerationParams } from '@/types/workflow'
 import { stepForFile, type EditHistory } from './edit-history'
@@ -24,14 +24,40 @@ export interface VersionGroup {
 
 const paramsOf = (j: GenerationJob) => j.generationParams as GenerationParams
 
-/** The group of the newest job carrying a version stamp. */
-export function latestGroup(jobs: GenerationJob[]): VersionGroup | null {
+/** What a job made: its clip for a video job, else its picture. */
+export const jobOutput = (j: GenerationJob): string | undefined => (j.kind === 'video' ? j.outputVideos?.[0] : j.outputImages[0])
+
+/** A job of this page's edits: stamped with a version group, and of the page's kind (a job with no kind is a picture's). */
+export const isVersionJob = (j: GenerationJob, kind: JobKind): boolean => (j.kind ?? 'image') === kind && Boolean(paramsOf(j).editGroup)
+
+/**
+ * Generate Video and Edit Video share the queue: each page's Generate, Cancel and progress are about its own jobs.
+ * An edit is a clip job with a version stamp; every other clip job is Generate Video's.
+ */
+export const pageJobs = (jobs: GenerationJob[], page: 'video' | 'edit'): GenerationJob[] =>
+  jobs.filter((j) => j.kind === 'video' && isVersionJob(j, 'video') === (page === 'edit'))
+
+/**
+ * A job's line in the Queue. A picture edit's prompt holds only the user's words (none for Upscale and the like), so
+ * it is named by its task; a clip job was queued under its own caption already (a face swap's params are its faces,
+ * with no prompt to read).
+ */
+export function jobLine(job: Pick<GenerationJob, 'kind' | 'prompt' | 'generationParams'>): string {
+  const params = job.generationParams as GenerationParams
+  return params.editGroup && job.kind !== 'video' ? stepLabel(params) : job.prompt
+}
+
+/**
+ * The group of the newest job of this kind carrying a version stamp: Edit Image and
+ * Edit Video share the queue, and neither page's versions may open on the other.
+ */
+export function latestGroup(jobs: GenerationJob[], kind: JobKind = 'image'): VersionGroup | null {
   const newest = jobs
-    .filter((j) => paramsOf(j).editGroup)
+    .filter((j) => isVersionJob(j, kind))
     .reduce<GenerationJob | null>((a, j) => (!a || j.createdAt > a.createdAt ? j : a), null)
   if (!newest) return null
   const { editGroup, editFrom } = paramsOf(newest)
-  const members = jobs.filter((j) => paramsOf(j).editGroup === editGroup).sort((a, b) => a.createdAt - b.createdAt)
+  const members = jobs.filter((j) => (j.kind ?? 'image') === kind && paramsOf(j).editGroup === editGroup).sort((a, b) => a.createdAt - b.createdAt)
   return { id: editGroup!, from: editFrom ?? '', jobs: members }
 }
 
@@ -49,7 +75,7 @@ const keptAny = (group: VersionGroup, h: EditHistory) =>
 export function autoKeepJob(group: VersionGroup | null, h: EditHistory): GenerationJob | null {
   if (!group || group.jobs.length !== 1) return null
   const [job] = group.jobs
-  if (job.status !== 'done' || !job.outputImages[0]) return null
+  if (job.status !== 'done' || !jobOutput(job)) return null
   if (!stepForFile(h, group.from) || keptAny(group, h)) return null
   return job
 }

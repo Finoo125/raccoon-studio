@@ -24,7 +24,8 @@ export function readEnvLocal(): Record<string, string> {
 
 export function liveEnv() {
   const env = { ...readEnvLocal(), ...process.env } as Record<string, string>
-  const repoRoot = path.resolve(__dirname, '../../../..')
+  // LIVE_REPO_ROOT: a worktree drives the main checkout's ComfyUI (its own has none).
+  const repoRoot = env.LIVE_REPO_ROOT || path.resolve(__dirname, '../../../..')
   return {
     // localhost, not 127.0.0.1 — see the live-smoke notes in memory.
     base: (env.COMFYUI_BASE_URL || 'http://localhost:8188').replace(/\/$/, ''),
@@ -49,7 +50,7 @@ export function stripGrain(wf: ComfyUIPrompt, saveId: string): ComfyUIPrompt {
 
 type HistoryEntry = {
   status?: { completed?: boolean; status_str?: string; messages?: [string, { timestamp?: number }][] }
-  outputs?: Record<string, { images?: { filename: string; subfolder: string; type?: string }[]; text?: string[] }>
+  outputs?: Record<string, { images?: { filename: string; subfolder: string; type?: string }[]; gifs?: { filename: string; subfolder: string; type?: string }[]; audio?: { filename: string; subfolder: string; type?: string }[]; text?: string[] }>
 }
 
 /**
@@ -87,7 +88,8 @@ export async function renderGraph(base: string, wf: ComfyUIPrompt, label: string
   const files: string[] = []
   const texts: string[] = []
   for (const out of Object.values(entry.outputs ?? {})) {
-    for (const img of out.images ?? []) {
+    // VideoHelperSuite reports its clips under `gifs`, core SaveVideo under `images`, SaveAudio under `audio`.
+    for (const img of [...(out.images ?? []), ...(out.gifs ?? []), ...(out.audio ?? [])]) {
       if (img.type && img.type !== 'output') continue
       files.push(path.join(outputDir, img.subfolder ?? '', img.filename))
     }
@@ -150,6 +152,28 @@ export function laplacianP99(file: string): number {
   }
   vals.sort((a, b) => a - b)
   return vals[Math.floor(vals.length * 0.99)]
+}
+
+/** Two 64×64 grey frames: Pearson r of their gradient magnitudes — survives a restyle, not a different scene. */
+export function edgeCorrelation(a: Buffer, b: Buffer): number {
+  const edges = (g: Buffer) => {
+    const out: number[] = []
+    for (let y = 0; y < 63; y++) for (let x = 0; x < 63; x++) {
+      const i = y * 64 + x
+      out.push(Math.abs(g[i + 1] - g[i]) + Math.abs(g[i + 64] - g[i]))
+    }
+    return out
+  }
+  const ea = edges(a), eb = edges(b)
+  const ma = ea.reduce((s, v) => s + v, 0) / ea.length
+  const mb = eb.reduce((s, v) => s + v, 0) / eb.length
+  let num = 0, da = 0, db = 0
+  for (let i = 0; i < ea.length; i++) {
+    num += (ea[i] - ma) * (eb[i] - mb)
+    da += (ea[i] - ma) ** 2
+    db += (eb[i] - mb) ** 2
+  }
+  return num / Math.sqrt(da * db)
 }
 
 /** One frame of a clip as a PNG. */

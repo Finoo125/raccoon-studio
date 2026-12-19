@@ -19,10 +19,20 @@ const CHANNELS: { id: Channel; label: string; stroke: string }[] = [
 /** How close (in curve units) a pointer must land to grab an existing point. */
 const GRAB = 14
 
+/** The Photo Editor's curve on its own store. */
 export default function ToneCurveEditor() {
   const curve = usePhotoEditStore((s) => s.editState.curve)
   const setCurve = usePhotoEditStore((s) => s.setCurve)
   const endGesture = usePhotoEditStore((s) => s.endGesture)
+  return <ToneCurveField curve={curve} onChange={setCurve} onEnd={endGesture} />
+}
+
+/** The tone curve on any curve (the Video Editor's Colour workspace uses it too). `onEnd` closes one undo step. */
+export function ToneCurveField({ curve, onChange: setCurve, onEnd: endGesture }: {
+  curve: ToneCurve
+  onChange: (channel: Channel, points: CurvePoint[]) => void
+  onEnd: () => void
+}) {
   const [channel, setChannel] = useState<Channel>('rgb')
   const svgRef = useRef<SVGSVGElement>(null)
   const dragIndex = useRef<number | null>(null)

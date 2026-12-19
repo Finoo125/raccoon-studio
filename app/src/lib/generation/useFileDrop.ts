@@ -2,7 +2,7 @@ import { useState, useRef, useCallback } from 'react'
 
 /** Pure helper — exported for unit tests. */
 export function isAcceptedFile(file: { type: string }, accept: string): boolean {
-  if (accept === 'image/*') return file.type.startsWith('image/')
+  if (accept.endsWith('/*')) return file.type.startsWith(accept.slice(0, -1))
   return file.type === accept
 }
 

@@ -6,6 +6,7 @@ import { useQueueStore } from '@/lib/comfyui/queue'
 import { useGenerationWebSocket } from '@/lib/comfyui/useGenerationWebSocket'
 import { buildRerunPrompt } from '@/lib/comfyui/rerun'
 import { submitPrompt } from '@/lib/comfyui/submit'
+import { CHECK_MS, checkJobs } from '@/lib/comfyui/lost-jobs'
 import { presetStamp } from '@/lib/gallery/reuse-settings'
 import type { JobRecord } from '@/lib/queue/history'
 
@@ -31,6 +32,18 @@ export default function QueueProvider() {
       } catch { /* offline — skip */ }
     })()
   }, [hydrateHistory])
+
+  // Jobs ComfyUI forgot (it stopped) or finished while the socket was away.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>
+    let live = true
+    const tick = async () => {
+      await checkJobs().catch(() => {})
+      if (live) timer = setTimeout(tick, CHECK_MS)
+    }
+    timer = setTimeout(tick, CHECK_MS)
+    return () => { live = false; clearTimeout(timer) }
+  }, [])
 
   // Re-run and remove listeners wired here (single owner of window events).
   useEffect(() => {

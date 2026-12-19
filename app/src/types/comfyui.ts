@@ -46,7 +46,7 @@ export interface WSMessage {
     node?: string | null
     value?: number
     max?: number
-    output?: { images?: OutputImage[]; gifs?: OutputImage[] }
+    output?: { images?: OutputImage[]; gifs?: OutputImage[]; audio?: OutputImage[] }
     exception_message?: string
     status?: { exec_info: { queue_remaining: number } }
   }

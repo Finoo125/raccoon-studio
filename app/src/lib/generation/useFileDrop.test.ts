@@ -4,6 +4,8 @@ import { isAcceptedFile } from './useFileDrop'
 describe('isAcceptedFile', () => {
   it('accepts any image when accept is image/*', () => {
     expect(isAcceptedFile({ type: 'image/png' }, 'image/*')).toBe(true)
+    expect(isAcceptedFile({ type: 'video/mp4' }, 'video/*')).toBe(true)
+    expect(isAcceptedFile({ type: 'image/png' }, 'video/*')).toBe(false)
     expect(isAcceptedFile({ type: 'image/jpeg' }, 'image/*')).toBe(true)
     expect(isAcceptedFile({ type: 'image/webp' }, 'image/*')).toBe(true)
   })

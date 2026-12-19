@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
-import { useSearchParams } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { usePhotoEditStore } from '@/lib/photo-edit/store'
 import { galleryOriginMatches, startGalleryLoad } from '@/lib/photo-edit/deep-link'
@@ -11,12 +11,28 @@ import TopBar from './TopBar'
 import EditPanel from './EditPanel'
 import { SECTION_KEY, SECTION_ORDER, visibleSections } from '@/lib/photo-edit/sections'
 import { readUiMode } from '@/lib/ui-mode'
+import { useStartMode } from '@/components/media-mode'
+import PhotoProjects from './PhotoProjects'
+import { openPhotoProject, usePhotoProjectAutosave } from './photo-projects'
 
 export default function PhotoEditor() {
   const source = usePhotoEditStore((s) => s.source)
   const pickerOpen = usePhotoEditStore((s) => s.pickerOpen)
   const loadSource = usePhotoEditStore((s) => s.loadSource)
   const searchParams = useSearchParams()
+  const router = useRouter()
+  const start = useStartMode('photo')
+  usePhotoProjectAutosave()
+
+  // ?project=<id>: open that photo project (unless it is already the one open).
+  const projectId = searchParams.get('project')
+  useEffect(() => {
+    if (!projectId || usePhotoEditStore.getState().project?.id === projectId) return
+    return openPhotoProject(projectId, (err) => {
+      toast.error(err instanceof Error ? err.message : 'Could not open this project')
+      router.replace('/photo-editing')
+    })
+  }, [projectId, router])
 
   // On mount / param change: if ?subfolder= and ?filename= are present and the
   // editor isn't already holding that image, load it into the canvas.
@@ -99,8 +115,13 @@ export default function PhotoEditor() {
     }
   }, [])
 
-  if (!source || pickerOpen) {
-    return <ImagePicker />
+  if (pickerOpen && source) return <ImagePicker />
+  if (!source) {
+    // A project is loading: no start page flash in between.
+    if (projectId) return <p className="py-24 text-center text-sm text-muted-foreground">Loading…</p>
+    return (
+      start === 'quick' ? <ImagePicker /> : <PhotoProjects />
+    )
   }
 
   // TopBar across the top, the canvas, and one always-present edit column on the

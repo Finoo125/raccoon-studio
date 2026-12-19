@@ -156,6 +156,16 @@ describe('continuationPrefill from a reference-mode clip', () => {
       refVideos: ['move.mp4'], refAudios: ['voice.wav'], refHiFi: true })
   })
 
+  // Generate Audio's roles: the next link keeps the character's voice, but never speaks an exact line again.
+  it("keeps each sound's role, an exact line becoming the voice", () => {
+    const p = continuationPrefill(clip(), 0, {
+      ...source, refAudios: ['v.wav', 'l.wav'],
+      refAudioRoles: [{ kind: 'voice' }, { kind: 'line', words: 'Then we talk.', language: 'English' }],
+    }).params
+    expect(p.refAudioRoles).toEqual([{ kind: 'voice' }, { kind: 'voice' }])
+    expect('refAudioRoles' in continuationPrefill(clip(), 0, source).params).toBe(true)
+  })
+
   it('clears the keyframes — each link picks its own destination', () => {
     const p = continuationPrefill(clip(), 0, source).params
     expect('keyframes' in p && p.keyframes === undefined).toBe(true)

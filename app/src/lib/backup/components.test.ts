@@ -18,11 +18,11 @@ const paths: BackupPaths = {
 }
 
 describe('planComponents', () => {
-  it('lists gallery, sidecars, movie projects, data and face models (no models) by default', () => {
+  it('lists gallery, sidecars, movie projects, data, face models and RefMods (no models) by default', () => {
     const c = planComponents(paths, { includeModels: false })
     expect(c.map((x) => x.id)).toEqual([
       'gallery-images', 'gallery-video', 'gallery-movies',
-      'gallery-sidecars', 'movie-projects', 'app-data', 'face-models',
+      'gallery-sidecars', 'movie-projects', 'app-data', 'face-models', 'refmods',
     ])
   })
 
@@ -50,6 +50,11 @@ describe('planComponents', () => {
       strip: 1,
       destDir: j('/weights', 'models', 'reactor', 'faces'),
     })
+  })
+
+  it('carries the saved RefMods without the models folder', () => {
+    const refmods = planComponents(paths, { includeModels: false }).find((x) => x.id === 'refmods')!
+    expect(refmods).toMatchObject({ sourceDir: j('/weights', 'models', 'raccoon_refmods'), member: 'raccoon_refmods' })
   })
 
   it('still plans face models when models are included, so either archive restores', () => {
@@ -84,6 +89,16 @@ describe('planComponents', () => {
     expect(mp).toMatchObject({
       sourceDir: j('/app', 'projects', 'movies'), cwd: j('/app'), member: 'projects/movies', strip: 2, destDir: j('/app', 'projects', 'movies'),
     })
+  })
+
+  it("carries the voices' sound files from ComfyUI's input folder (B-51)", () => {
+    const c = planComponents({ ...paths, inputDir: j('/comfy', 'input') }, { includeModels: false })
+    expect(c.find((x) => x.id === 'voices')).toMatchObject({ sourceDir: j('/comfy', 'input', 'voices'), member: 'voices', strip: 1 })
+  })
+
+  it('carries photo projects as projects/photos beside the movie projects', () => {
+    const c = planComponents({ ...paths, photoProjectsDir: j('/app', 'projects', 'photos') }, { includeModels: false })
+    expect(c.find((x) => x.id === 'photo-projects')).toMatchObject({ cwd: j('/app'), member: 'projects/photos', strip: 2 })
   })
 
   it('throws when two components would map to the same archive member', () => {

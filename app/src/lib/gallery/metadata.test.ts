@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { crc32 } from 'zlib'
 import { extractMetadataFromPromptChunk, extractPreset, injectPngTextChunks, parsePngTextChunks } from './metadata'
-import { KREA2_KROMA_LORA, KREA2_PROJECTOR_LORA, KREA2_REFUSAL_LORA } from '@/lib/workflows/krea2'
+import { KREA2_PROJECTOR_LORA, KREA2_REFUSAL_LORA } from '@/lib/workflows/krea2'
 import { QWEN21_BFS_LORAS } from '@/lib/workflows/qwen21'
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
@@ -105,11 +105,10 @@ describe('extractMetadataFromPromptChunk LoRAs', () => {
     ])
   })
 
-  it("leaves out the LoRAs a builder adds itself (Krea2's refusal/projector/Kroma, Qwen's head swap)", () => {
+  it("leaves out the LoRAs a builder adds itself (Krea2's refusal/projector, Qwen's head swap)", () => {
     const prompt = JSON.stringify({
       '1': { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: KREA2_REFUSAL_LORA, strength_model: 1 } },
       '2': { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: KREA2_PROJECTOR_LORA, strength_model: 1 } },
-      '3': { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: KREA2_KROMA_LORA, strength_model: 0.8 } },
       '4': { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: Object.values(QWEN21_BFS_LORAS)[0], strength_model: 1 } },
       '5': { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: 'mine.safetensors', strength_model: 0.7 } },
     })

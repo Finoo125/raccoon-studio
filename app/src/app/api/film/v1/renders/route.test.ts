@@ -14,11 +14,13 @@ import { H3_PRISM } from '@/lib/workflows/minimax-h3'
 
 let dataDir: string
 let prompts: { prompt: Record<string, { class_type: string; inputs: Record<string, unknown> }> }[]
+let vram = 32
 function comfy(answer: () => Response = () => Response.json({ prompt_id: 'p', node_errors: {} }), unets: string[] = []) {
   prompts = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/prompt')) { prompts.push(JSON.parse(String(init!.body))); return answer() }
     if (url.endsWith('/object_info/UNETLoader')) return Response.json({ UNETLoader: { input: { required: { unet_name: [unets] } } } })
+    if (url.endsWith('/system_stats')) return Response.json({ devices: [{ name: `cuda:0 NVIDIA GeForce RTX ${vram > 24 ? 5090 : 4080} : x`, vram_total: vram * 1024 ** 3 }] })
     return new Response('{}')
   }))
 }
@@ -40,7 +42,7 @@ afterEach(() => {
 const T2V = { mode: 't2v', prompt: 'A red kite rises.', seed: 7, durationSeconds: 5 }
 
 describe('POST /api/film/v1/renders', () => {
-  it('renders PRISM from its W6A8 file only when that is the one PRISM file ComfyUI lists', async () => {
+  it('renders PRISM from the file the form would pick: the one listed, else by the card (32 GB: int8, 16 GB: W6A8)', async () => {
     const unet = async (listed: string[]) => {
       comfy(undefined, listed)
       expect((await render({ ...T2V, h3Checkpoint: 'prism' })).status).toBe(201)
@@ -49,6 +51,9 @@ describe('POST /api/film/v1/renders', () => {
     expect(await unet([H3_PRISM.compactCkpt])).toBe(H3_PRISM.compactCkpt)
     expect(await unet([H3_PRISM.ckpt, H3_PRISM.compactCkpt])).toBe(H3_PRISM.ckpt)
     expect(await unet([])).toBe(H3_PRISM.ckpt)
+    vram = 16
+    expect(await unet([H3_PRISM.ckpt, H3_PRISM.compactCkpt])).toBe(H3_PRISM.compactCkpt)
+    vram = 32
   })
 
   it('renders: t2v submits', async () => {
@@ -88,7 +93,8 @@ describe('POST /api/film/v1/renders', () => {
     probe.mockResolvedValue({ width: 720, height: 1280, frames: 480, hasAudio: true, durationSec: 20 })
     const res = await render({ mode: 'edit', prompt: 'x', seed: 1, editSource: 'film/uploads/c.mp4' })
     expect(res.status).toBe(400)
-    expect((await res.json()).error).toMatch(/15 s/)
+    // Film Studio's words, not Raccoon's Cut task.
+    expect((await res.json()).error).toBe('This clip is 20.0 s; an edit takes up to 15 s. Trim it first.')
     expect(prompts).toHaveLength(0)
   })
 

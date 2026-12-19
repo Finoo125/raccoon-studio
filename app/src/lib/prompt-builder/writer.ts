@@ -1,3 +1,4 @@
+import { guarded } from '@/lib/ai-writers/gpu-turn'
 import { cancelPrompt, getHistory, queuePrompt } from '@/lib/comfyui/client'
 import { KREA2_TEXT_ENCODER } from '@/lib/video/describe'
 import type { ChatMessage } from '@/lib/director/ollama'
@@ -40,7 +41,11 @@ export async function runBuiltinWriter(
 ): Promise<string> {
   const text = messages.map((m) => m.content).join('\n\n')
   const seed = opts.seed ?? Math.floor(Math.random() * 2 ** 31)
-  const { prompt_id } = await queuePrompt(buildWriterGraph(text, seed), 'prompt-helper', true)
+  // Through the GPU guard like every ComfyUI submit (writers design §4.1.1): Ollama / LM Studio unload first.
+  const { prompt_id } = await guarded(async (refusal) => {
+    if (refusal) throw new Error(refusal)
+    return queuePrompt(buildWriterGraph(text, seed), 'prompt-helper', true)
+  })
   const deadline = Date.now() + (opts.timeoutMs ?? 90_000)
   for (;;) {
     const entry = (await getHistory(prompt_id))[prompt_id] as WriterHistory | undefined

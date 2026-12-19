@@ -1,15 +1,26 @@
 'use client'
 
-import { RotateCw, Trash2, Images, Clapperboard } from 'lucide-react'
-import { useQueueStore } from '@/lib/comfyui/queue'
+import { RotateCw, Trash2, Images, Clapperboard, AudioLines } from 'lucide-react'
+import { toast } from 'sonner'
+import { useQueueStore, type GenerationJob } from '@/lib/comfyui/queue'
+import { cancelVideoJobs } from '@/lib/comfyui/cancel-video'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { stepLabel } from '@/lib/generation/edit-versions'
-import type { GenerationParams } from '@/types/workflow'
+import { jobLine } from '@/lib/generation/edit-versions'
+
+/** Remove a job; one still waiting or rendering is stopped first, or ComfyUI would finish it unseen. */
+async function removeFromQueue(job: GenerationJob) {
+  try {
+    await cancelVideoJobs([job])
+  } catch (e) {
+    toast.error(`Could not stop it in ComfyUI: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  window.dispatchEvent(new CustomEvent('queue:remove', { detail: job.id }))
+  useQueueStore.getState().removeJob(job.id)
+}
 
 export default function QueuePanel({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const jobs = useQueueStore((s) => s.jobs)
-  const removeJob = useQueueStore((s) => s.removeJob)
   const clearCompleted = useQueueStore((s) => s.clearCompleted)
 
   return (
@@ -31,10 +42,8 @@ export default function QueuePanel({ open, onOpenChange }: { open: boolean; onOp
             <p className="px-1 py-8 text-center text-sm text-muted-foreground">No jobs yet.</p>
           )}
           {[...jobs].sort((a, b) => b.createdAt - a.createdAt).map((job) => {
-            const thumb = job.outputImages[0] ?? job.livePreview
-            // An Edit Image job's prompt holds only the user's words, empty for Upscale and the like: name its task.
-            const params = job.generationParams as GenerationParams
-            const line = params.editGroup ? stepLabel(params) : job.prompt
+            const thumb = job.kind === 'audio' ? undefined : job.outputImages[0] ?? job.livePreview
+            const line = jobLine(job)
             return (
               <div key={job.id} className="flex gap-3 rounded-lg border border-border bg-card p-2.5">
                 <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-md bg-muted">
@@ -49,6 +58,8 @@ export default function QueuePanel({ open, onOpenChange }: { open: boolean; onOp
                     <div className="flex h-full w-full items-center justify-center text-muted-foreground">
                       {job.kind === 'video' ? (
                         <Clapperboard className="h-4 w-4" />
+                      ) : job.kind === 'audio' ? (
+                        <AudioLines className="h-4 w-4" />
                       ) : (
                         <Images className="h-4 w-4" />
                       )}
@@ -78,10 +89,7 @@ export default function QueuePanel({ open, onOpenChange }: { open: boolean; onOp
                     size="icon"
                     className="h-7 w-7"
                     title="Remove"
-                    onClick={() => {
-                      window.dispatchEvent(new CustomEvent('queue:remove', { detail: job.id }))
-                      removeJob(job.id)
-                    }}
+                    onClick={() => void removeFromQueue(job)}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>

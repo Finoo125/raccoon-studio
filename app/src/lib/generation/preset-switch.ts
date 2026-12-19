@@ -16,6 +16,18 @@ import { chipFor, taskFallback, taskOf } from '@/lib/workflows/edit-tasks'
  * Z-Image), so they only travel between presets that share a pool; across
  * families the incoming preset's own last stack (`stashed`) comes back.
  */
+/**
+ * A saved session from before a preset moved to native 2 MP (2026-12-04: Qwen 2.1 Turbo, Krea2 Turbo, Klein) holds
+ * the old 1 MP size with HiRes on. Its size ×1.5 is then on the preset's ladder: move to it and take the preset's
+ * HiRes default, which is what a click on the preset would give.
+ * ponytail: a hand-typed 1 MP size on such a preset is upgraded too, once per reload.
+ */
+export function nativeSizeUpgrade(p: Pick<GenerationParams, 'width' | 'height'>, w: WorkflowDefinition): Partial<GenerationParams> {
+  const r = w.aspectRatios.find((a) => a.width === p.width * 1.5 && a.height === p.height * 1.5)
+  if (!r) return {}
+  return { width: r.width, height: r.height, upscale: w.defaultParams.upscale }
+}
+
 export function switchPresetParams(
   p: GenerationParams,
   from: WorkflowDefinition,

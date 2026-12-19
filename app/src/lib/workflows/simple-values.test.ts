@@ -4,7 +4,7 @@ import { ltx23Workflow } from './ltx23'
 import { simpleLtxSettings } from '@/lib/prompt-builder/video-picks'
 import type { VideoGenerationParams } from '@/types/video-workflow'
 import {
-  IMAGE_KEYS, VIDEO_KEYS, advancedImageReasons, advancedVideoReasons, shapeOf, simpleImageValues, simplePresetIds, simpleShapes,
+  IMAGE_KEYS, VIDEO_KEYS, EDIT_VIDEO_KEYS, advancedImageReasons, advancedVideoReasons, advancedEditVideoReasons, simpleEditVideoValues, shapeOf, simpleImageValues, simplePresetIds, simpleShapes,
   simpleVideoMode, simpleVideoValues,
 } from './simple-values'
 
@@ -82,6 +82,12 @@ describe('the hidden-keys guard (spec §4)', () => {
     const v = simpleVideoValues({ mode: 'edit', prompt: 'x', durationSeconds: 5, fps: 24 } as VideoGenerationParams, { motionReady: false })
     for (const [k, place] of Object.entries(VIDEO_KEYS)) expect(k in v, k).toBe(place === 'reset')
   })
+  it('drops reference sounds together with their roles (Simple has no audio slots)', () => {
+    const v = simpleVideoValues({ mode: 'ref2v', prompt: 'x', durationSeconds: 5, fps: 24, refAudios: ['a.wav'],
+      refAudioRoles: [{ kind: 'voice' }] } as VideoGenerationParams, { motionReady: false })
+    expect(v).toHaveProperty('refAudios', undefined)
+    expect(v).toHaveProperty('refAudioRoles', undefined)
+  })
 })
 
 describe('advancedImageReasons', () => {
@@ -99,7 +105,7 @@ describe('advancedImageReasons', () => {
   it('names what needs Advanced, once each', () => {
     expect(advancedImageReasons({
       loras: [{ name: 'x.safetensors', strength: 1 }], expertMode: true, faceSwap: true,
-      krea2Nsfw: 'kroma', krea2KromaStrength: 0.5,
+      krea2Nsfw: 'off',
     }, krea2)).toEqual(['LoRAs', 'Expert mode', 'face swap', 'NSFW settings'])
   })
   it('empty LoRA rows are not LoRAs', () => {
@@ -107,7 +113,7 @@ describe('advancedImageReasons', () => {
   })
   it("another family's leftovers are no reason: Krea2 NSFW fields on Z-Image, edit pictures on a text-to-image preset", () => {
     const zimage = getWorkflow('z-image-turbo')!
-    expect(advancedImageReasons({ krea2Nsfw: 'kroma', krea2KromaStrength: 0.5 }, zimage)).toEqual([])
+    expect(advancedImageReasons({ krea2Nsfw: 'off' }, zimage)).toEqual([])
     expect(advancedImageReasons({ qwenReferences: ['a.png'], editChip: 'sheet' }, zimage)).toEqual([])
   })
 })
@@ -129,7 +135,12 @@ describe('advancedVideoReasons', () => {
   })
   it('names Edit, an end frame, LoRAs and a seed hunt', () => {
     expect(advancedVideoReasons({ mode: 'edit', endImage: 'e.png', lora2: 'x.safetensors' }, 3))
-      .toEqual(['Edit video', 'an end frame', 'LoRAs', 'several takes'])
+      .toEqual(['an end frame', 'LoRAs', 'several takes'])
+    // Edit has its own page (in Simple too), so it is no reason to leave Simple.
+    expect(advancedVideoReasons({ mode: 'edit' })).toEqual([])
+  })
+  it('names a RefMod (Simple resets it)', () => {
+    expect(advancedVideoReasons({ mode: 'ref2v', refMod: 'anna' })).toEqual(['a RefMod'])
   })
 })
 
@@ -184,5 +195,67 @@ describe('Simple LTX render matches the writer', () => {
     expect(w.pov).toBe(o.pov)
     expect(w.dialogueTier).toBe(o.dialogueTier)
     expect(w.music).toMatch(/^None/)
+  })
+})
+
+describe('Simple on the Edit Video page', () => {
+  it('the Edit overlay sets exactly the settings Simple hides', () => {
+    const v = simpleEditVideoValues({ mode: 'edit', prompt: 'x', durationSeconds: 5, fps: 24 } as VideoGenerationParams, {})
+    for (const [k, place] of Object.entries(EDIT_VIDEO_KEYS)) expect(k in v, k).toBe(place === 'reset')
+  })
+  it('Simple keeps the mark (Where shows in both modes; the rest is stamped at Generate), Generate Video resets it', () => {
+    const mark = ['editWhere', 'editTrack', 'editKeys', 'editMarkFollow', 'editGrow', 'editSoft'] as const
+    for (const k of mark) {
+      expect(EDIT_VIDEO_KEYS[k], k).toBe('kept')
+      expect(VIDEO_KEYS[k], k).toBe('reset')
+    }
+  })
+  it("Simple keeps Swap person's face check: its face swap afterwards is always on", () => {
+    const p = { mode: 'edit', prompt: 'woman', editVideoTask: 'swap-person', editPictures: ['l.png'], editPictureRoles: ['character'], editFaceChecked: 'l.png' } as VideoGenerationParams
+    expect(simpleEditVideoValues(p, {}).editFaceChecked).toBe('l.png')
+    expect(simpleEditVideoValues({ ...p, editVideoTask: 'change' }, {}).editFaceChecked).toBeUndefined()
+  })
+  it("Simple keeps New sound's own inputs", () => {
+    const p = { mode: 'edit', prompt: 'rain', editVideoTask: 'new-sound', editMusic: 'city pop', editSoundMix: 'add', editSoundKeep: 0.5 } as VideoGenerationParams
+    const v = simpleEditVideoValues(p, {})
+    for (const k of ['editMusic', 'editSoundMix', 'editSoundKeep'] as const) {
+      expect(k in v, k).toBe(false)
+      expect(EDIT_VIDEO_KEYS[k], k).toBe('kept')
+    }
+  })
+  it("Simple keeps only the task's own picture", () => {
+    const p = { mode: 'edit', prompt: '', editPictures: ['a.png', 'b.png'], editPictureRoles: ['character', 'prop'] } as VideoGenerationParams
+    expect(simpleEditVideoValues({ ...p, editVideoTask: 'outfit' }, {}).editPictures).toEqual(['a.png'])
+    expect(simpleEditVideoValues({ ...p, editVideoTask: 'change' }, {}).editPictures).toBeUndefined()
+  })
+  // Spec 2026-11-30 part 3: Follow an edited frame is in Simple (the frame and the words); Simple renders Standard + the match.
+  it('Simple keeps the edited first frame for Follow an edited frame only', () => {
+    const p = { mode: 'edit', prompt: 'a red jacket', editFirstFrame: 'f.png', editEngine: 'viggle', editMatchColour: false } as VideoGenerationParams
+    const v = simpleEditVideoValues({ ...p, editVideoTask: 'follow-frame' }, {})
+    expect(v.editFirstFrame).toBe('f.png')
+    expect(simpleEditVideoValues({ ...p, editVideoTask: 'outfit' }, {}).editFirstFrame).toBeUndefined()
+    // Standard with the colour match on: both reset to their defaults.
+    expect(v.editEngine).toBeUndefined()
+    expect(v.editMatchColour).toBeUndefined()
+    expect(EDIT_VIDEO_KEYS.editEngine).toBe('reset')
+    expect(EDIT_VIDEO_KEYS.editMatchColour).toBe('reset')
+  })
+  it('says why an arriving edit needs Advanced', () => {
+    expect(advancedEditVideoReasons({ mode: 'edit', editVideoTask: 'weather', prompt: 'rain' })).toEqual([])
+    expect(advancedEditVideoReasons({ editFollow: 'loose', editFirstFrame: 'f.png', editDescribeWith: 'builtin', lora1: 'x.safetensors', editJoin: 'fast' }))
+      .toEqual(['following the clip loosely', 'picture descriptions', 'LoRAs', 'fast joins'])
+    expect(advancedEditVideoReasons({ editVideoTask: 'follow-frame', editFirstFrame: 'f.png', editEngine: 'viggle', editMatchColour: false }))
+      .toEqual(['the Viggle engine', 'no colour match'])
+    expect(advancedEditVideoReasons({ editPictures: ['a.png'] })).toEqual(['pictures'])                    // Change something
+    expect(advancedEditVideoReasons({ editVideoTask: 'outfit', editPictures: ['a.png'] })).toEqual([])
+    expect(advancedEditVideoReasons({ upscale: true })).toEqual(['finishing touches'])
+    expect(advancedEditVideoReasons({ refMod: 'anna' })).toEqual(['a RefMod'])
+  })
+  it('Simple keeps the faces and the two checkboxes and resets the tuning', () => {
+    expect(EDIT_VIDEO_KEYS.editSwapFaces).toBe('kept')
+    expect(EDIT_VIDEO_KEYS.editSwapKeep).toBe('kept')
+    expect(EDIT_VIDEO_KEYS.editSwapTune).toBe('reset')
+    expect(advancedEditVideoReasons({ editSwapTune: { identity: 0.7 } })).toEqual(['swap settings'])
+    expect(advancedEditVideoReasons({ editSwapTune: {} })).toEqual([])
   })
 })

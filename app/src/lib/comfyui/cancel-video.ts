@@ -15,7 +15,7 @@ export async function interruptPrompts(promptIds: string[]): Promise<void> {
 }
 
 /**
- * Stop the given video jobs: interrupt them by prompt id, drop the
+ * Stop the given jobs (any kind): interrupt them by prompt id, drop the
  * still-queued prompts, and mark them cancelled locally so the websocket handlers
  * ignore the late interrupt frames.
  *
@@ -23,9 +23,10 @@ export async function interruptPrompts(promptIds: string[]): Promise<void> {
  * terminal state, or the form is stuck showing Cancel forever. The error then
  * propagates so the caller owns the toast.
  *
- * Two callers: the video form's Cancel button, and picking a seed-hunt candidate
- * (which abandons the rest — otherwise the real render queues behind candidates
- * already rejected, which is the whole point of picking early).
+ * Callers: the video form's Cancel button, a voice take's Cancel, Remove in
+ * Queue & history, and picking a seed-hunt candidate (which abandons the rest —
+ * otherwise the real render queues behind candidates already rejected, which is
+ * the whole point of picking early).
  */
 export async function cancelVideoJobs(jobs: GenerationJob[]): Promise<void> {
   const active = jobs.filter((j) => j.status === 'pending' || j.status === 'running')

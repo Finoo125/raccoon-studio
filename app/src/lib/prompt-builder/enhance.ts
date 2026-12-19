@@ -30,6 +30,12 @@ const STYLE: Record<PromptStyle, string> = {
  * cat became "an adult cat"), so the rules name no tags, and the lines about
  * leading tags and wildcards appear only when `prompt` has them.
  */
+/** The safety lines every Raccoon writer gets, whoever wrote the rest of the system text (also Film API `write`). */
+export const WRITER_RULES: readonly string[] = [
+  'Never describe anyone as a child, teenager or minor.',
+  'Never write sexual content involving animals, or anyone who has not consented.',
+]
+
 export function buildSystemPrompt(task: PromptTask, style: PromptStyle, limit?: number, prompt = ''): string {
   const wildcards = wildcardTokens(prompt)
   return [
@@ -37,8 +43,7 @@ export function buildSystemPrompt(task: PromptTask, style: PromptStyle, limit?: 
     TASK[task],
     STYLE[style],
     'Write the prompt in English, whatever language the user writes in.',
-    'Never describe anyone as a child, teenager or minor.',
-    'Never write sexual content involving animals, or anyone who has not consented.',
+    ...WRITER_RULES,
     style === 'tags' && prompt.trim() ? 'Keep the tags already at the start of the prompt exactly as they are.' : '',
     wildcards.length ? `Keep these wildcards exactly as written: ${wildcards.join(', ')}.` : '',
     limit ? `Keep the whole prompt under ${limit} characters.` : '',

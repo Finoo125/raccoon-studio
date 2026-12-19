@@ -83,3 +83,14 @@ describe('arriveAdvanced', () => {
     expect(arriveAdvanced(['LoRAs'])).toBe(false)
   })
 })
+
+describe("Film Studio's frame keeps its own Simple / Advanced (embed mode)", () => {
+  it('starts from the normal tab’s choice, then follows its own key', async () => {
+    const { firstUiMode, UI_MODE_KEY } = await import('./ui-mode')
+    store.setItem(UI_MODE_KEY, 'advanced')
+    expect(firstUiMode(store, `film:${UI_MODE_KEY}`)).toBe('advanced')
+    store.setItem(`film:${UI_MODE_KEY}`, 'simple')
+    expect(firstUiMode(store, `film:${UI_MODE_KEY}`)).toBe('simple')
+    expect(firstUiMode(store)).toBe('advanced')
+  })
+})

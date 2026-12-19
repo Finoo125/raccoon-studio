@@ -16,6 +16,8 @@ export interface AppSettings {
   sharedModelsDir: string
   /** AI servers the user added in the Prompt Helper's writer setup (llama.cpp and similar). */
   aiServers: { id: string; address: string; apiKey?: string }[]
+  /** GPU turns (Film Studio writers 2026-12-07): free ComfyUI before a local writer loads, unload it before a render. */
+  gpuTurns: boolean
 }
 
 const num = (v: string | undefined, d: number): number => {
@@ -34,6 +36,7 @@ export function getSettings(): AppSettings {
     ffmpegPath: file.ffmpegPath ?? process.env.FFMPEG_PATH ?? '',
     sharedModelsDir: file.sharedModelsDir ?? '',
     aiServers: Array.isArray(file.aiServers) ? file.aiServers : [],
+    gpuTurns: file.gpuTurns ?? true,
   }
 }
 

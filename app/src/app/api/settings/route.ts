@@ -54,6 +54,10 @@ export async function PUT(req: NextRequest) {
     if (problem) return NextResponse.json({ error: problem }, { status: 400 })
     patch.ffmpegPath = body.ffmpegPath.trim()
   }
+  if ('gpuTurns' in body) {
+    if (typeof body.gpuTurns !== 'boolean') return NextResponse.json({ error: 'gpuTurns must be true or false' }, { status: 400 })
+    patch.gpuTurns = body.gpuTurns
+  }
   if ('sharedModelsDir' in body) {
     if (typeof body.sharedModelsDir !== 'string') return NextResponse.json({ error: 'sharedModelsDir must be a string' }, { status: 400 })
     const dir = body.sharedModelsDir.trim()

@@ -1,5 +1,8 @@
 import type { ComfyUIPrompt } from '@/types/comfyui'
+import type { EditSwapFace, VideoGenerationParams } from '@/types/video-workflow'
 import { appendVideoPost, type VideoPostParams } from './minimax-h3'
+import { EDIT_VIDEO_TOOL_PREFIX } from './video-finish'
+import { swapFacesFor, videoEditTaskOf } from './video-edit-tasks'
 
 /**
  * Post-render face swap for video: replace up to four characters' faces in a
@@ -179,20 +182,13 @@ export function validateCharacters(characters: SwapCharacter[]): void {
 }
 
 /**
- * Wires the swap node over a node that produces video frames, and returns its
- * id. Shared by the post-process graph and the in-render splice so both paths
- * can never drift on defaults.
+ * Adds the loader nodes for each character and returns the swap node's slot
+ * inputs (`reference_N` plus `face_model_N` or `source_image_N`). Shared by both
+ * swap nodes' builders.
  */
-export function appendVideoFaceSwap(
-  wf: ComfyUIPrompt,
-  framesRef: [string, number],
-  refs: Omit<VideoFaceSwapRefs, 'clip'>,
-  prefix = 'vfs',
-): string {
-  validateCharacters(refs.characters)
-
+export function swapSlots(wf: ComfyUIPrompt, characters: SwapCharacter[], prefix: string): Record<string, unknown> {
   const slots: Record<string, unknown> = {}
-  refs.characters.forEach((c, i) => {
+  characters.forEach((c, i) => {
     const n = i + 1
     const refId = `${prefix}:ref${n}`
     wf[refId] = { class_type: 'LoadImage', inputs: { image: c.reference } }
@@ -211,6 +207,22 @@ export function appendVideoFaceSwap(
       slots[`source_image_${n}`] = [srcId, 0]
     }
   })
+  return slots
+}
+
+/**
+ * Wires the swap node over a node that produces video frames, and returns its
+ * id. Shared by the post-process graph and the in-render splice so both paths
+ * can never drift on defaults.
+ */
+export function appendVideoFaceSwap(
+  wf: ComfyUIPrompt,
+  framesRef: [string, number],
+  refs: Omit<VideoFaceSwapRefs, 'clip'>,
+  prefix = 'vfs',
+): string {
+  validateCharacters(refs.characters)
+  const slots = swapSlots(wf, refs.characters, prefix)
 
   const swapId = `${prefix}:swap`
   wf[swapId] = {
@@ -331,16 +343,90 @@ export function buildDetectFacesPrompt(refs: DetectFacesRefs): ComfyUIPrompt {
  * before the in-graph swap is offered: the swap node raises on a reference with
  * no face, and in an edit that would fail the render at its very last step.
  */
-export function buildDetectPictureFacesPrompt(image: string, namePrefix: string): ComfyUIPrompt {
+export function buildDetectPictureFacesPrompt(
+  image: string,
+  namePrefix: string,
+  opts: { maxFaces?: number; minScore?: number } = {},
+): ComfyUIPrompt {
   return {
     'det:load': { class_type: 'LoadImage', inputs: { image } },
     'det:detect': {
       class_type: DETECT_FACES_NODE,
       // 0.5 = the analyzer default the swap itself finds reference and source
       // faces at; a lower floor would pass a picture the render then fails on.
-      inputs: { image: ['det:load', 0], position: 0, name_prefix: namePrefix, max_faces: 1, min_score: 0.5 },
+      inputs: { image: ['det:load', 0], position: 0, name_prefix: namePrefix, max_faces: opts.maxFaces ?? 1, min_score: opts.minScore ?? 0.5 },
     },
   }
+}
+
+/** The file-to-file swap node Edit Video posts (it streams, so clips of any length). */
+export const VIDEO_SWAP_FILE_NODE = 'RaccoonVideoFaceSwapFile'
+
+export const EDIT_SWAP_DEFAULTS = {
+  coveredScore: 0.65,
+  turnedDegrees: 37,
+  fadeSeconds: 0.25,
+  pixelBoost: '512x512',
+  identity: 0.5,
+  matchThreshold: 0.3,
+  smooth: 0.4,
+  occlusion: true,
+  sharper: false,
+  /** GPEN-1024 at half strength put the swapped face back at the clip's own sharpness (measured 2026-12-02). */
+  sharpenStrength: 0.5,
+} as const
+
+/**
+ * Edit Video's swap model when the panel names none. inswapper first: on video it beat AlphaFace (the node's own
+ * default, which the Gallery and H3 swaps keep) by ~0.05 ArcFace on two women, and at 25-37 degree turns too, with no
+ * smearing (measured 2026-12-02); past 37 degrees the keep-original check takes over anyway.
+ */
+export const editSwapModel = (models: string[]): string | undefined =>
+  ['inswapper_128.onnx', 'hyperswap_1c_256.onnx', 'alphaface_256.onnx'].find((m) => models.includes(m)) ?? models[0]
+
+/** The restorer "Sharper face" uses: GPEN-1024 (the measured one), else whatever GPEN is installed. */
+export const sharpenModel = (restorers: string[] | null | undefined): string | undefined =>
+  restorers?.includes('GPEN-BFR-1024.onnx') ? 'GPEN-BFR-1024.onnx' : restorers?.[0]
+
+/**
+ * Edit Video's Swap face: one `RaccoonVideoFaceSwapFile` node, clip in, clip out.
+ * Faces with no replacement are left off the node, so they stay as they are.
+ */
+export function buildEditVideoSwapPrompt(
+  clip: VideoSource, p: VideoGenerationParams, occluder?: string, restorer?: string, defaultModel?: string,
+): ComfyUIPrompt {
+  const characters = swapFacesFor(p).filter((f) => f.faceModel || f.sourceImage)
+  validateCharacters(characters)
+  const d = EDIT_SWAP_DEFAULTS
+  const t = p.editSwapTune ?? {}
+  const covered = p.editSwapKeep?.covered ?? true
+  const turned = p.editSwapKeep?.turned ?? true
+  const wf: ComfyUIPrompt = {}
+  const slots = swapSlots(wf, characters, 'evs')
+  wf['evs:swap'] = {
+    class_type: VIDEO_SWAP_FILE_NODE,
+    _meta: { title: 'Video face swap (file)' },
+    inputs: {
+      clip: videoFile(clip),
+      filename_prefix: `${EDIT_VIDEO_TOOL_PREFIX}FaceSwap_`,
+      ...(t.swapModel || defaultModel ? { swap_model: t.swapModel || defaultModel } : {}),
+      pixel_boost: t.pixelBoost ?? d.pixelBoost,
+      identity: t.identity ?? d.identity,
+      match_threshold: t.matchThreshold ?? d.matchThreshold,
+      min_score: 0.4,
+      smooth: t.smooth ?? d.smooth,
+      occlusion: t.occlusion !== false && occluder ? occluder : OCCLUSION_OFF,
+      // An unchecked box sends a limit that can never trigger (see the node).
+      gate: covered || turned,
+      gate_score: covered ? (t.coveredScore ?? d.coveredScore) : 0,
+      gate_yaw: turned ? (t.turnedDegrees ?? d.turnedDegrees) : 180,
+      gate_fade: t.fadeSeconds ?? d.fadeSeconds,
+      // Left out when off, so a node from before the input still takes the graph.
+      ...(t.sharper && restorer ? { restore: restorer, restore_strength: d.sharpenStrength } : {}),
+      ...slots,
+    },
+  }
+  return wf
 }
 
 /**
@@ -350,3 +436,88 @@ export function buildDetectPictureFacesPrompt(image: string, namePrefix: string)
  */
 export const isNoFaceError = (e: unknown): boolean =>
   e instanceof Error && /no face found/i.test(e.message)
+
+/** The `.swap.json` the swap node writes beside a clip: per face, where the original was kept and why. */
+export interface SwapReport {
+  fps: number
+  frames: number
+  faces: { slot: number; swapped: number; kept: { start: number; end: number; reason: 'covered' | 'turned' | 'absent' }[] }[]
+}
+
+/** A sidecar read from disk, checked down to what `keptBands` and the strip rely on; anything else is null. */
+export function parseSwapReport(json: unknown): SwapReport | null {
+  const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+  if (!isObj(json) || !num(json.fps) || json.fps <= 0 || !num(json.frames) || !Number.isInteger(json.frames) || json.frames <= 0) return null
+  if (!Array.isArray(json.faces)) return null
+  const frames = json.frames
+  for (const f of json.faces) {
+    if (!isObj(f) || !num(f.slot) || !num(f.swapped) || !Array.isArray(f.kept)) return null
+    for (const k of f.kept) {
+      if (!isObj(k) || !Number.isInteger(k.start) || !Number.isInteger(k.end) || !(typeof k.reason === 'string' && Object.hasOwn(KEPT_WORDS, k.reason))) return null
+      const [s, e] = [k.start as number, k.end as number]
+      if (s < 0 || s > e || e >= frames) return null
+    }
+  }
+  return json as unknown as SwapReport
+}
+
+/** A swap step's `x.mp4 [output]` ->its report `x.swap.json` beside it. Either slash in the subfolder (Windows). */
+export function reportFileOf(file: string): { filename: string; subfolder: string } {
+  const path = file.replace(/ \[output\]$/, '').replace(/\\/g, '/')
+  const cut = path.lastIndexOf('/')
+  return { subfolder: path.slice(0, Math.max(cut, 0)), filename: path.slice(cut + 1).replace(/\.mp4$/i, '') + '.swap.json' }
+}
+
+const KEPT_WORDS = { covered: 'something in front', turned: 'turned away', absent: 'not found' } as const
+
+const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`
+
+/** The panel's row number (1-based) of each node slot: Don't-swap rows never reach the node, so slot k is not row k. */
+export function swapRowNumbers(faces: EditSwapFace[] | undefined): number[] {
+  return (faces ?? []).flatMap((f, i) => (f.faceModel || f.sourceImage ? [i + 1] : []))
+}
+
+/** The bands of each face's strip: percent of the clip, with the stretch's times and reason as a hover title.
+ *  `rows` (swapRowNumbers) names a slot by its panel row; without it, by its slot. */
+export function keptBands(r: SwapReport, rows?: number[]) {
+  return r.faces.map((f) => ({
+    slot: f.slot,
+    line: `Face ${rows?.[f.slot - 1] ?? f.slot}: swapped on ${f.swapped} of ${r.frames} frames`,
+    bands: f.kept.map((k) => ({
+      left: (k.start / r.frames) * 100,
+      width: ((k.end - k.start + 1) / r.frames) * 100,
+      reason: k.reason,
+      title: `${clock(k.start / r.fps)}–${clock((k.end + 1) / r.fps)} · ${KEPT_WORDS[k.reason]}`,
+    })),
+  }))
+}
+
+/**
+ * A Swap face step's own settings, put back on the clip it started from, for the
+ * canvas's Tweak button. Null for anything that is not a swap step. Old jobs made
+ * by the former dialog (`characters`, no `mode`) are read as a swap that ran
+ * without the keep-original check.
+ */
+export function swapTweakParams(params: unknown): Partial<VideoGenerationParams> | null {
+  const p = params as (Record<string, unknown> & { editFrom?: string }) | null | undefined
+  if (!p || typeof p.editFrom !== 'string' || videoEditTaskOf(p as Partial<VideoGenerationParams>) !== 'swap-face') return null
+  const from = p.editFrom
+  if (p.mode === 'edit') {
+    const rest = { ...p }
+    delete rest.editGroup
+    const faces = p.editSwapFaces as { faces?: EditSwapFace[] } | undefined
+    // A swap made on the defaults carries neither key; the form's current ones must not leak in through the merge.
+    return { ...rest, editSwapKeep: p.editSwapKeep ?? { covered: true, turned: true }, editSwapTune: p.editSwapTune ?? {}, editSource: from, editSwapFaces: { ...faces, clip: from, faces: faces?.faces ?? [] } } as Partial<VideoGenerationParams>
+  }
+  if (!Array.isArray(p.characters)) return null
+  const tune = Object.fromEntries(
+    Object.entries({ swapModel: p.swapModel, pixelBoost: p.pixelBoost, smooth: p.smooth, occlusion: !!p.occluder }).filter(([, v]) => v !== undefined),
+  )
+  return {
+    mode: 'edit', videoModel: 'minimax-h3', editSource: from, editVideoTask: 'swap-face',
+    editSwapFaces: { clip: from, faces: p.characters as EditSwapFace[] },
+    editSwapKeep: { covered: false, turned: false },
+    editSwapTune: tune,
+  } as Partial<VideoGenerationParams>
+}

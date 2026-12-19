@@ -31,13 +31,16 @@ export default function PickImageDialog({
   onOpenChange,
   onPick,
   onBrowse,
+  media = 'image',
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
-  /** A gallery picture was chosen. */
+  /** A gallery picture (or clip, with `media: 'video'`) was chosen. */
   onPick: (image: GalleryImage) => void
-  /** Fall through to the local file explorer. */
-  onBrowse: () => void
+  /** Fall through to the local file explorer; absent = Gallery only. */
+  onBrowse?: () => void
+  /** Clips instead of pictures (Generate Audio's From a video). */
+  media?: 'image' | 'video'
 }) {
   const [images, setImages] = useState<GalleryImage[] | null>(null)
   const [folder, setFolder] = useState<string | null>(null)
@@ -49,7 +52,7 @@ export default function PickImageDialog({
       setImages(null)
       setFolder(null)
       try {
-        const res = await fetch('/api/gallery?media=image')
+        const res = await fetch(`/api/gallery?media=${media}`)
         if (!res.ok) throw new Error(String(res.status))
         const data = (await res.json()) as { images: GalleryImage[] }
         if (!cancelled) setImages(data.images)
@@ -60,7 +63,7 @@ export default function PickImageDialog({
     return () => {
       cancelled = true
     }
-  }, [open])
+  }, [open, media])
 
   const all = useMemo(() => images ?? [], [images])
   const folders = useMemo(() => buildFolders(all), [all])
@@ -83,13 +86,15 @@ export default function PickImageDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Choose an image</DialogTitle>
-          <DialogDescription>Pick one from your gallery, or browse your own files.</DialogDescription>
+          <DialogTitle>{media === 'video' ? 'Choose a clip' : 'Choose an image'}</DialogTitle>
+          <DialogDescription>{onBrowse ? 'Pick one from your gallery, or browse your own files.' : 'Pick one from your gallery.'}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
-          <Button variant="outline" className="h-10 w-full justify-start gap-2" onClick={onBrowse}>
-            <FolderOpen className="h-4 w-4" /> Browse on my Computer
-          </Button>
+          {onBrowse && (
+            <Button variant="outline" className="h-10 w-full justify-start gap-2" onClick={onBrowse}>
+              <FolderOpen className="h-4 w-4" /> Browse on my Computer
+            </Button>
+          )}
           <div className="flex max-h-[52vh] gap-2 rounded-lg border border-border bg-muted/10 p-2">
             {/* Date sidebar — same grouping as the gallery's own folder rail. */}
             <aside className="w-44 shrink-0 space-y-0.5 overflow-y-auto border-r border-border pr-2">
@@ -100,7 +105,7 @@ export default function PickImageDialog({
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted ring-1 ring-border">
                   <Images className="h-4 w-4" />
                 </span>
-                <span className="min-w-0 flex-1 truncate text-xs font-medium">All images</span>
+                <span className="min-w-0 flex-1 truncate text-xs font-medium">{media === 'video' ? 'All clips' : 'All images'}</span>
                 <span className="shrink-0 text-[11px] tabular-nums">{all.length}</span>
               </button>
               {folders.map((f) => (

@@ -1,5 +1,6 @@
 import path from 'path'
 import { getDataDir } from '@/lib/system/paths'
+import { clipRoot } from '@/lib/video/clip-root'
 import type { BackupPaths } from './components'
 
 /**
@@ -14,6 +15,8 @@ export function resolveBackupPaths(): BackupPaths {
     modelsDir: process.env.COMFYUI_MODELS_DIR ?? '',
     sidecarDir: process.env.RACCOON_SIDECAR_DIR ?? path.join(process.cwd(), '.gallery-sidecars'),
     movieProjectsDir: path.join(process.cwd(), 'projects', 'movies'),
+    photoProjectsDir: path.join(process.cwd(), 'projects', 'photos'),
+    inputDir: clipRoot('input') ?? undefined,
     dataDir: getDataDir(),
   }
 }

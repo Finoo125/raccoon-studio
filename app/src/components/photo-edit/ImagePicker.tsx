@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Upload, Loader2, ArrowLeft } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
-import { usePhotoEditStore } from '@/lib/photo-edit/store'
+import { usePhotoEditStore, type Origin } from '@/lib/photo-edit/store'
 import { startGalleryLoad } from '@/lib/photo-edit/deep-link'
 import { useGalleryStore } from '@/lib/gallery/store'
 import { useFileDrop } from '@/lib/generation/useFileDrop'
@@ -24,7 +24,11 @@ interface GalleryResponse {
  * plus an upload / drag-and-drop zone for bringing in external files. Picking a
  * tile loads it straight into the editor instead of opening the inspector.
  */
-export default function ImagePicker() {
+export default function ImagePicker({ onChoose, onCancel }: {
+  /** Photo Projects' New project: the picked picture goes here instead of into the editor. */
+  onChoose?: (picture: Blob, origin: Origin) => void
+  onCancel?: () => void
+} = {}) {
   const loadSource = usePhotoEditStore((s) => s.loadSource)
   const source = usePhotoEditStore((s) => s.source)
   const setPickerOpen = usePhotoEditStore((s) => s.setPickerOpen)
@@ -52,6 +56,13 @@ export default function ImagePicker() {
 
   const handlePick = useCallback(
     (img: GalleryImage) => {
+      if (onChoose) {
+        const origin: Origin = { kind: 'gallery', subfolder: img.subfolder, filename: img.filename }
+        void fetch(`/api/gallery/image?subfolder=${encodeURIComponent(img.subfolder)}&filename=${encodeURIComponent(img.filename)}`)
+          .then(async (res) => { if (!res.ok) throw new Error(); onChoose(await res.blob(), origin) })
+          .catch(() => toast.error('Failed to load image'))
+        return
+      }
       startGalleryLoad(
         { subfolder: img.subfolder, filename: img.filename },
         {
@@ -69,11 +80,12 @@ export default function ImagePicker() {
         },
       )
     },
-    [loadSource],
+    [loadSource, onChoose],
   )
 
   const handleFile = useCallback(
     async (file: File) => {
+      if (onChoose) { onChoose(file, { kind: 'upload', filename: file.name }); return }
       setUploading(true)
       try {
         const bmp = await createImageBitmap(file)
@@ -85,7 +97,7 @@ export default function ImagePicker() {
         setUploading(false)
       }
     },
-    [loadSource],
+    [loadSource, onChoose],
   )
 
   const { isDragging, dragProps } = useFileDrop(
@@ -100,8 +112,21 @@ export default function ImagePicker() {
 
       {/* Upload zone + grid */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {onCancel && (
+          <div className="flex shrink-0 items-center border-b border-border px-4 py-2">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to projects
+            </button>
+            <span className="ml-3 text-xs text-muted-foreground">Pick the picture for your new project</span>
+          </div>
+        )}
         {/* Back to editor — only when swapping a loaded image */}
-        {source && (
+        {source && !onCancel && (
           <div className="flex shrink-0 items-center border-b border-border px-4 py-2">
             <button
               type="button"

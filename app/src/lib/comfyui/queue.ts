@@ -4,12 +4,13 @@ import { create } from 'zustand'
 import { v4 as uuidv4 } from 'uuid'
 import type { GenerationParams } from '@/types/workflow'
 import type { VideoGenerationParams } from '@/types/video-workflow'
+import type { AudioJobParams } from '@/lib/audio/voxcpm'
 
 export type JobStatus = 'pending' | 'running' | 'done' | 'error' | 'cancelled'
 
 /** Distinguishes image jobs (SaveImage → outputImages) from video jobs
  * (VHS_VideoCombine → outputVideos). The two share the queue + websocket. */
-export type JobKind = 'image' | 'video'
+export type JobKind = 'image' | 'video' | 'audio'
 
 export interface GenerationJob {
   id: string
@@ -18,7 +19,7 @@ export interface GenerationJob {
   workflowName: string
   prompt: string
   kind: JobKind
-  generationParams: GenerationParams | VideoGenerationParams
+  generationParams: GenerationParams | VideoGenerationParams | AudioJobParams
   status: JobStatus
   progress: number
   maxProgress: number
@@ -51,7 +52,7 @@ interface QueueState {
     workflowId: string,
     workflowName: string,
     prompt: string,
-    generationParams: GenerationParams | VideoGenerationParams,
+    generationParams: GenerationParams | VideoGenerationParams | AudioJobParams,
     kind?: JobKind,
   ): string
   updateJob(id: string, patch: Partial<GenerationJob>): void

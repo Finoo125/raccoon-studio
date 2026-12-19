@@ -140,3 +140,56 @@ describe('POST /api/comfyui/prompt - the server-side H3 flush', () => {
     delete (globalThis as { __raccoonSubmitState?: unknown }).__raccoonSubmitState
   })
 })
+
+// A clip upload is streamed to ComfyUI, never buffered; undici tees a streamed body unless redirect is 'error' and window null.
+describe('POST /api/comfyui/upload/image - streamed', () => {
+  it('hands fetch the request stream with the no-tee options and no Expect header', async () => {
+    upstream.mockResolvedValue(new Response('{"name":"a.mp4"}', { headers: { 'Content-Type': 'application/json' } }))
+    const res = await POST(new NextRequest('http://localhost:3000/api/comfyui/upload/image', {
+      method: 'POST', body: 'x', headers: { expect: '100-continue', 'content-type': 'multipart/form-data; boundary=b' },
+    }), { params: Promise.resolve({ path: ['upload', 'image'] }) })
+    expect(res.status).toBe(200)
+    const init = upstream.mock.calls[0][1] as RequestInit & { duplex?: string; window?: unknown }
+    expect(init.body).toBeInstanceOf(ReadableStream)
+    expect(init.duplex).toBe('half')
+    expect(init.redirect).toBe('error')
+    expect(init.window).toBeNull()
+    const sent = new Headers(init.headers)
+    expect(sent.get('expect')).toBeNull()
+    expect(sent.get('content-type')).toContain('boundary=b')
+  })
+  it('keeps the buffered body for other POSTs', async () => {
+    upstream.mockResolvedValue(new Response('{}', { headers: { 'Content-Type': 'application/json' } }))
+    await POST(new NextRequest('http://localhost:3000/api/comfyui/upload/mask', { method: 'POST', body: 'x' }),
+      { params: Promise.resolve({ path: ['upload', 'mask'] }) })
+    expect((upstream.mock.calls[0][1] as RequestInit).body).toBeInstanceOf(ArrayBuffer)
+  })
+})
+
+// A player that has buffered enough stops reading and then goes away. Without the request's own
+// signal the fetch to ComfyUI stays open for minutes; on Windows ComfyUI sends files two at a time
+// (TransmitFile), so two such leftovers stall every other /view request (found 2026-11-28).
+describe('GET /api/comfyui/[...path] — a client that goes away', () => {
+  it('hands its abort signal to the fetch to ComfyUI', async () => {
+    upstream.mockResolvedValue(new Response(bytes(4), { status: 200, headers: { 'Content-Type': 'video/mp4' } }))
+    const gone = new AbortController()
+    const req = new NextRequest('http://localhost:3000/api/comfyui/view?filename=a.mp4&type=output', { signal: gone.signal })
+    await GET(req, { params: Promise.resolve({ path: ['view'] }) })
+    const init = upstream.mock.calls[0][1] as RequestInit
+    expect(init.signal).toBeInstanceOf(AbortSignal)
+    expect(init.signal!.aborted).toBe(false)
+    gone.abort()
+    expect(init.signal!.aborted).toBe(true)
+  })
+
+  // A browser aborts a clip's request every time it seeks or closes: that is not an error and not "ComfyUI unreachable".
+  it('a request the client gave up is not logged as an error', async () => {
+    const { log } = await import('@/lib/logging/logger')
+    ;(log as unknown as { mockClear(): void }).mockClear()
+    // What an aborted fetch rejects with.
+    upstream.mockRejectedValueOnce(new DOMException('This operation was aborted', 'AbortError'))
+    const res = await get()
+    expect(res.status).toBe(499)
+    expect(log).not.toHaveBeenCalledWith('error', expect.anything(), expect.anything())
+  })
+})

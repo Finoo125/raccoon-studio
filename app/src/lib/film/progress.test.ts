@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest'
-import { onFilmMessage, onFilmPreview, filmProgress, filmPreview } from './progress'
+import { describe, it, expect, vi } from 'vitest'
+import { onFilmMessage, filmProgress, setFilmPromptEnd } from './progress'
+import type { WSMessageType } from '@/types/comfyui'
 
 describe('film progress', () => {
   it('keeps step progress per prompt', () => {
@@ -8,20 +9,23 @@ describe('film progress', () => {
     expect(filmProgress('other')).toBeUndefined()
   })
 
-  it('keeps the latest preview of the running prompt and drops it when the prompt ends', () => {
-    onFilmMessage({ type: 'executing', data: { prompt_id: 'p2', node: '12' } })
-    const a = new Blob(['a'], { type: 'image/jpeg' })
-    const b = new Blob(['b'], { type: 'image/jpeg' })
-    onFilmPreview(a)
-    onFilmPreview(b)
-    expect(filmPreview('p2')).toBe(b)
+  it('drops the progress when the prompt ends', () => {
+    onFilmMessage({ type: 'progress', data: { prompt_id: 'p2', value: 1, max: 8 } })
     onFilmMessage({ type: 'executing', data: { prompt_id: 'p2', node: null } })
-    expect(filmPreview('p2')).toBeUndefined()
     expect(filmProgress('p2')).toBeUndefined()
   })
+})
 
-  it('ignores a preview when no film prompt is running', () => {
-    onFilmPreview(new Blob(['c']))
-    expect(filmPreview('p2')).toBeUndefined()
+describe('a prompt ComfyUI is done with', () => {
+  it('is told once its history is stored ("executing" nothing), not on its other endings', async () => {
+    const told = vi.fn()
+    setFilmPromptEnd(told)
+    onFilmMessage({ type: 'execution_success' as WSMessageType, data: { prompt_id: 'p9' } })
+    onFilmMessage({ type: 'executing', data: { prompt_id: 'p9', node: '3' } })
+    await new Promise((r) => setTimeout(r, 5))
+    expect(told).not.toHaveBeenCalled()
+    onFilmMessage({ type: 'executing', data: { prompt_id: 'p9', node: null } })
+    await new Promise((r) => setTimeout(r, 5))
+    expect(told).toHaveBeenCalledWith('p9')
   })
 })

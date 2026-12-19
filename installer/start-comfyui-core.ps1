@@ -95,6 +95,15 @@ if ($env:RACCOON_DYNAMIC_VRAM -and $env:RACCOON_DYNAMIC_VRAM.Trim() -eq '0') {
     Write-Host '[Raccoon Studio] DynamicVRAM ON (video-optimised). Krea2 can render corrupted - set RACCOON_DYNAMIC_VRAM=0 if you need it.' -ForegroundColor Yellow
 }
 
+# Loading a YOLO face detector (every FaceDetailer / face step) makes ultralytics set
+# this variable in the MIDDLE of the process. PyTorch reads it on every cuBLAS call,
+# so from then on it hands cuBLAS its old 8 MiB workspace and calls it 32 MiB: whatever
+# lies behind it gets overwritten until ComfyUI restarts. Klein drew brown texture or
+# another person, Krea2 garish garbage (2026-12-19). Set before the start, nothing changes
+# later. Always this exact value, also over the user's own: ultralytics writes this one.
+# https://github.com/Comfy-Org/comfy-kitchen/issues/356
+$env:CUBLAS_WORKSPACE_CONFIG = ':4096:8'
+
 Set-Location (Split-Path $MainScript)
 # --enable-cors-header lets the studio UI (different port) reach ComfyUI; without
 # it ComfyUI 403s the browser WebSocket handshake.
@@ -132,4 +141,4 @@ Set-Location (Split-Path $MainScript)
 # RACCOON_DYNAMIC_VRAM=0 restores the safe mode for anyone who needs Krea2 more
 # than video. The real way out is a bf16 Krea2 build, which dodges the corruption
 # without costing video anything - untested as of this writing.
-& $Python -s $MainScript --listen 127.0.0.1 --port 8188 --enable-cors-header "*" --preview-method auto @SafetyArgs @TuneArgs
+& $Python -s $MainScript --listen 127.0.0.1 --port 8188 --enable-cors-header "*" --preview-method auto --max-upload-size 8192 @SafetyArgs @TuneArgs

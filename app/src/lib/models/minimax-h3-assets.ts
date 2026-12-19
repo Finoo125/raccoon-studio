@@ -190,6 +190,18 @@ export const MINIMAX_H3_ASSETS: ModelAsset[] = [
   },
   {
     /**
+     * alcaitiff's [MMH3] Realism Slider v1 — the "Matte skin" toggle (`H3_MATTE_LORA`). Cuts H3's oily skin
+     * shine ~27% at 2.0 (measured 2026-12-03). The Civitai link answers without a token (2026-12-03).
+     */
+    name: 'MMH3-RealismSlider-V1.safetensors',
+    folder: 'loras',
+    sizeMb: 3,
+    url: 'https://civitai.com/api/download/models/3421124?fileId=3315156',
+    source: 'alcaitiff on Civitai — optional, enables the Matte skin toggle',
+    optional: true,
+  },
+  {
+    /**
      * Plaguekind's V11 recipe as a third checkpoint (`H3_HYBRID`): smhfacct's
      * fl2va+ref2va merge, b25-49 (the card's "balanced default"). int8
      * convrot, 932 tensors — read off the header 2026-10-02. Inherits the
@@ -277,6 +289,20 @@ export const MINIMAX_H3_ASSETS: ModelAsset[] = [
   },
   {
     /**
+     * Edit Video, "Swap person": Alissonerdx's Character Swap v1.1 (ref2va). The whole person — face, hair, body,
+     * clothes — from one picture, the clip's scene, camera and performance kept. Measured 2026-11-29 on PRISM: 6/6
+     * swapped, face vs the picture 0.35 (walk) / 0.58 (talk), the motion followed (box IoU 0.94–0.97). Its licence
+     * forbids hosted API/SaaS use: never in a RunPod image.
+     */
+    name: 'minimax_h3_character_swap_v1.1_ref2va_fro.safetensors',
+    folder: 'loras',
+    sizeMb: 81,
+    url: 'https://huggingface.co/Alissonerdx/Minimax-H3-ComfyUI/resolve/main/loras/minimax_h3_character_swap_v1.1_ref2va_fro.safetensors',
+    source: 'Alissonerdx (BFS Character Swap licence: no hosted use) — optional, enables Edit video: Swap person. Only swap people who agreed to it.',
+    optional: true,
+  },
+  {
+    /**
      * Edit mode, "Start from an edited first frame": the FFP version of the vfx
      * edit LoRA (Alissonerdx, Apache-2.0) — carries a first frame the user edited
      * elsewhere through the whole clip.
@@ -285,7 +311,21 @@ export const MINIMAX_H3_ASSETS: ModelAsset[] = [
     folder: 'loras',
     sizeMb: 1240,
     url: 'https://huggingface.co/Alissonerdx/Minimax-H3-ComfyUI/resolve/main/loras/minimax_h3_vfx_edit_v1.0_r128_ffp.safetensors',
-    source: 'Alissonerdx (Apache-2.0) — optional, enables Edit video: start from an edited first frame',
+    source: 'Alissonerdx (Apache-2.0) — optional, enables Edit video: Follow an edited frame',
+    optional: true,
+  },
+  {
+    /**
+     * Edit Video, "Follow an edited frame" on the Viggle engine: Viggle Remake's edit LoRA (Viggle/Viggle-Remake,
+     * `comfyui/`, MiniMax H3 Community licence; its nodes are vendored into RaccoonVideoNodes under our own names).
+     * Measured 2026-11-30 on PRISM: holds the edited frame's colour (a*b* 1.3–1.5 on the round's jacket). Loaded in
+     * bypass mode. Never in a RunPod image.
+     */
+    name: 'viggle_remake_edit_comfyui.safetensors',
+    folder: 'loras',
+    sizeMb: 3598,
+    url: 'https://huggingface.co/Viggle/Viggle-Remake/resolve/main/comfyui/viggle_remake_edit_comfyui.safetensors',
+    source: 'Viggle (MiniMax H3 Community licence) — optional, enables Edit video: Follow an edited frame with Viggle',
     optional: true,
   },
   {

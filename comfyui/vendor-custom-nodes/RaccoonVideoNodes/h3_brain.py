@@ -138,6 +138,52 @@ def shot_budget(duration_s, tag="t2va", single_shot=False):
     return 3, 5
 
 
+# A body that changes over the clip (muscle growth, shrinking, a transformation).
+# H3 resets a changed body and its torn clothes at every cut, and pushes in until
+# torn clothes leave the frame and come back whole (2026-10-27), so these briefs
+# get one shot and a rule of their own. The guide: "State can change inside one
+# continuous shot". ponytail: keyword match on the brief, a false hit only costs one shot.
+# The change word only counts in a sentence that also names the body ("the crowd grows louder" is no transformation).
+_TRANSFORM = re.compile(
+    r"\b(grows?|growing|grew|growth|swell(s|ing|ed)?|transform\w*|morph\w*|shrink\w*|"
+    r"expand(s|ing|ed)?|inflat\w*)\b", re.I)
+_TRANSFORM_BODY = re.compile(
+    r"\b(body|bodies|muscle\w*|muscul\w*|physique|biceps?|triceps?|forearms?|arms?|shoulders?|chest|pecs?|"
+    r"breasts?|bust|abs|abdomen|belly|stomach|waist|hips?|glutes?|butt|thighs?|legs?|calf|calves|quads?|lats?|"
+    r"traps?|delts?|limbs?|veins?|bigger|stronger|taller|larger|huge|giant\w*|buff|ripped|curv\w*)\b", re.I)
+_BULK_UP = re.compile(r"\bbulk(s|ing|ed)? up\b", re.I)  # only ever a body
+
+
+def is_transformation(intent):
+    return bool(_BULK_UP.search(intent or "")) or any(
+        _TRANSFORM.search(s) and _TRANSFORM_BODY.search(s) for s in re.split(r"[.!?;\n]+", intent or ""))
+
+
+_TRANSFORM_RULE = """\
+TRANSFORMATION: in this brief a body changes over the clip. Write it as ONE
+continuous shot; a cut resets the body and the clothes.
+- The camera keeps the same distance and framing for the whole shot: a Static
+  Shot, or a push in or pull out with small amplitude at slow speed. Never move
+  to a close-up of one body part and never cut away from the body: what the
+  opening frame shows of the body stays in frame, at the same distance, to the
+  last sentence, which keeps the opening framing.
+- Open with a short still beat, then let the change run in stages, part by part
+  in time order, each stage placed in words ("over the next seconds", "by the
+  middle of the shot", "in the last seconds"), never with a timestamp. End with
+  the change slowing and settling into the final state, described plainly
+  (how big, how defined).
+- Rate words: slowly, steadily, gradually, keeps swelling. Never "suddenly",
+  "instantly" or "at once".
+- Name each body part as it changes (shoulders, biceps, triceps, forearms,
+  chest, back, abs, glutes, thighs, calves) and show the physical evidence:
+  veins rising, separations between the muscles deepening, fabric pulling tight,
+  seams straining, stitches giving way.
+- Clothing reacts to the body: it stretches and rides up, and it tears where the
+  brief says or where the growth forces it. What tore stays torn; nothing comes
+  off unless the brief says so.
+- Face, hair and the outfit's colours stay the same; restate them once near the end.
+"""
+
 _CONTRACT = """\
 OUTPUT CONTRACT — absolute, and the whole job:
 - Output ONLY the fields listed below, in order, each as an exact lowercase name
@@ -162,6 +208,26 @@ non_diegetic_music: 1-3 English sentences describing score the characters CANNOT
   Write N/A when there is no score.
 """
 
+# H3 paints oily, plastic skin whenever the text mentions shine, and naming a
+# word in the negative brings it in too ("no shine"). Ported from the Video
+# Helper's scene-brief rule (video-helper/prompts/scene-briefs.md), where the
+# owner's renders established it. One list, read by the doctrine and by
+# h3_ab.py's `noshine` grader, so the rule and its measurement cannot drift.
+SHINE_WORDS = ("shine", "shiny", "sheen", "glossy", "gloss", "oiled", "oily",
+               "glow", "glowing", "luminous", "radiant", "dewy", "glistening",
+               "glisten", "shimmer", "shimmering", "highlighter", "flawless",
+               "airbrushed", "porcelain", "perfect skin", "glass skin", "wet skin")
+
+_SKIN_RULE = (
+    "- SKIN is natural and matte, as an ordinary camera sees it. These words make\n"
+    "  H3 paint oily, plastic skin, so they never appear anywhere in the prompt,\n"
+    "  about skin, light or anything else: " + ", ".join(SHINE_WORDS) + ".\n"
+    "  Never write them negated either (\"no shine\", \"not oily\"): naming them\n"
+    "  brings them in. Light is described as light — \"soft window light\", \"neon\n"
+    "  light on her face\" — never as something on the skin. Water or sweat on skin only\n"
+    "  when the brief puts it there, then plainly: \"water running down her arms\".\n"
+)
+
 _TIMELINE = """\
 TIMELINE RULES:
 - [Shot 1] has no timestamp and MUST open with the overall style plus the
@@ -175,6 +241,9 @@ TIMELINE RULES:
   time. If only the framing distance or the angle changes, move the camera
   inside the current shot instead of cutting.
 - Exactly ONE dominant action per shot. Never cram two.
+- The last sentence of a shot says the framing it ends on, as framing
+  ("framing her from the waist up"), never an object or a body part the camera
+  moves toward: naming a nearby thing can make H3 cut to it.
 - Repeat the identity anchors EVERY shot — appearance, clothing, key props —
   phrased freshly but consistently. Track state changes forward: what got wet,
   opened, taken or broken in one shot stays that way in the next. Preserve
@@ -184,14 +253,14 @@ TIMELINE RULES:
   instead of praise: the style label is the only judgement word allowed, so no
   "beautiful", "stunning", "gorgeous", "breathtaking", "epic" or "amazing" —
   show what makes it so.
-
+""" + _SKIN_RULE + """
 CAMERA MOTION is written as type + amplitude + speed, in natural English, never
 as stacked labels. Types: Zoom In/Out, Push In/Pull Out, Pan Left/Right, Truck
 Left/Right, Tilt Up/Down, Pedestal Up/Down, Arc Shot, Tracking Shot, Static
 Shot, Shake Slightly/Strongly, POV, Roll Clockwise/Counterclockwise. Amplitude
 is "with small amplitude" or "with large amplitude" (omit when medium); speed is
 "at slow speed" or "at fast speed" (omit when normal).
-Example: The camera pushes in with small amplitude at slow speed toward her hands.
+Example: The camera pushes in with small amplitude at slow speed, framing her from the chest up.
 """
 
 _DIALOGUE = """\
@@ -257,6 +326,26 @@ whole clip.
 """
 
 # The adults-and-consent line mirrors the image writer's rules (app/src/lib/prompt-builder/enhance.ts).
+# A RefMod (spec 2026-12-05): a saved encode of the lead's face rides into H3 as reference tokens the writer never
+# sees. A face the writer invents (hair, age, features) fights it, most of all in t2v, where nothing else shows her.
+_REFMOD_RULE = """\
+IDENTITY REFERENCE: the lead's face comes from a saved identity reference that H3 \
+receives directly; you never see it. Do not describe the lead's face, facial \
+features, skin tone, ethnicity or apparent age, and do not invent a hair colour or \
+hairstyle: call the lead "the woman" / "the man" (or by role). Describe clothing, \
+body, pose, action, setting, camera and sound as usual. Where a picture you are \
+shown shows the lead, keep what it shows.
+"""
+
+# Reference mode with pictures binds the lead through her <Picture N> tag (`_bind_roled_pictures` repairs roled
+# pictures only), so there the rule keeps the tag and only forbids a face of the writer's own.
+_REFMOD_RULE_REF = """\
+IDENTITY REFERENCE: the lead's face also comes from a saved identity reference that H3 \
+receives directly; you never see it. Keep naming the lead through her or his <Picture N> \
+tag as the reference rules say, but add no face, facial features, skin tone, ethnicity, \
+apparent age, hair colour or hairstyle of your own beyond what the pictures show.
+"""
+
 _SAFETY = """\
 Do not name third-party IP, real celebrities or trademarked characters —
 describe them generically instead.
@@ -354,7 +443,7 @@ _REF2VA_PREFIX = "For the target video, the attached references are used as foll
 _REF2VA_LINE = f"{_REF2VA_PREFIX} <Picture 1> is fully_preserved."
 
 
-def _ref2va_line(images=1, videos=0, audios=0, roles=()):
+def _ref2va_line(images=1, videos=0, audios=0, roles=(), audio_roles=()):
     """The canonical declaration for one attachment set.
 
     Used both as the example in the system prompt and as `finalize`'s repair
@@ -369,7 +458,7 @@ def _ref2va_line(images=1, videos=0, audios=0, roles=()):
     # Audio has its own marker vocabulary; 'fully_preserved' is meaningless on it.
     # A picture with a role declares that role's marker instead, so the example
     # the model copies is already right for the slot it describes.
-    return f"{_REF2VA_PREFIX} {first} is {ref_marker(roles, 0, first)}."
+    return f"{_REF2VA_PREFIX} {first} is {ref_marker(roles, 0, first, audio_roles)}."
 
 # Visual markers apply to <Picture>/<Video>; audio has its own vocabulary. Both
 # lists are MiniMax's own, from VIDEO_PROMPT_WRITING_GUIDE_ref_en.md.
@@ -385,6 +474,36 @@ _AUDIO_MARKERS = (
     "or style referenced without copying the signal) or weak_reference (broad "
     "atmospheric similarity only)"
 )
+
+
+# Generate Audio's sound roles (spec 2026-11-30-generate-audio-design), set per audio slot in the app and
+# carried in ref_counts["audio_roles"]: a saved voice as a timbre reference (H3's speech 0.93-0.99 like the
+# voice, 0.75-0.91 without), an exact line reused as it is (lips matched 3/3). `AUDIO_BIND` / `AUDIO_MARKER`
+# in minimax-h3.ts say the same words (a test compares the two tables).
+_AUDIO_BIND = {
+    "voice": "{tag} is the voice-timbre reference for the speaker (S1).",
+    "line": "{tag} is the dialogue of the speaker (S1), reused exactly as it is: <d>[{language}] {words}</d>",
+}
+_AUDIO_ROLE_MARKER = {
+    "voice": "reference",
+    "line": "fully_copy",
+}
+
+
+def _audio_roles(ref_counts):
+    """One role per <Audio N> from ref_counts; None where unset or not understood (the doctrine as before)."""
+    rc = ref_counts if isinstance(ref_counts, dict) else {}
+    out = []
+    for r in list(rc.get("audio_roles") or []):
+        line = isinstance(r, dict) and r.get("kind") == "line" and isinstance(r.get("words"), str) \
+            and r["words"].strip() and r.get("language") in ("English", "German")
+        out.append(r if line or (isinstance(r, dict) and r.get("kind") == "voice") else None)
+    return out
+
+
+def _audio_bind(role, i):
+    return _AUDIO_BIND[role["kind"]].format(
+        tag="<Audio %d>" % (i + 1), language=role.get("language", ""), words=(role.get("words") or "").strip())
 
 
 def ref_tag_list(images=0, videos=0, audios=0):
@@ -459,7 +578,7 @@ def _role_of(roles, i):
     return REF_IMAGE_ROLES.get(role)
 
 
-def ref_marker(roles, i, tag):
+def ref_marker(roles, i, tag, audio_roles=()):
     """The marker to declare for one reference — the role's, or the default.
 
     A character with an outfit picture beside it is `partially_preserved`, not
@@ -470,7 +589,8 @@ def ref_marker(roles, i, tag):
     outfit picture's white one in the fourth).
     """
     if tag.startswith("<Audio"):
-        return "reference"
+        role = (list(audio_roles or [])[int(tag.split()[1].rstrip(">")) - 1:] or [None])[0]
+        return _AUDIO_ROLE_MARKER[role["kind"]] if role else "reference"
     if tag.startswith("<Picture"):
         idx = int(tag.split()[1].rstrip(">")) - 1
         role = _role_of(roles, idx)
@@ -511,7 +631,7 @@ def _role_phrases(images, roles):
     return ", ".join(out)
 
 
-def _ref2va_head(images=1, videos=0, audios=0, roles=()):
+def _ref2va_head(images=1, videos=0, audios=0, roles=(), audio_roles=()):
     # Default to one image: an older client that never learned to send counts
     # gets exactly the single-picture doctrine that shipped first.
     images = max(0, int(images or 0))
@@ -526,7 +646,7 @@ def _ref2va_head(images=1, videos=0, audios=0, roles=()):
         "CRITICAL — REFERENCE-TO-VIDEO. Your VERY FIRST LINE, before anything "
         "else, must declare every attached reference and its role, in this "
         "shape:\n"
-        f"{_ref2va_line(images, videos, audios, roles)}\n"
+        f"{_ref2va_line(images, videos, audios, roles, audio_roles)}\n"
         f"The attached references, in order, are EXACTLY these and no others: "
         f"{listing}. Name every one of them in that first line, in that order, "
         "and never invent a reference that is not on that list.\n",
@@ -582,6 +702,16 @@ def _ref2va_head(images=1, videos=0, audios=0, roles=()):
             "\"<Audio 1> is the voice-timbre reference for the woman (S1)\". "
             "It does not dictate the words — the dialogue is still yours to "
             "write.\n"
+        )
+    sounds = [(i, r) for i, r in enumerate(list(audio_roles or [])[:audios]) if r]
+    if sounds:
+        parts.append(
+            "These sounds have a job the user set, and it overrides the line above: declare each with the marker "
+            "shown and write its sentence as given, ahead of [Shot 1].\n"
+            + "".join("- <Audio %d> is %s. %s\n" % (i + 1, _AUDIO_ROLE_MARKER[r["kind"]], _audio_bind(r, i)) for i, r in sounds)
+            + "A fully_copy line IS S1's dialogue, and that sentence carries its words: in the timeline say when S1 "
+            "speaks, without writing its words again, and give S1 no other words. A voice reference gives S1 a voice "
+            "only: S1's words are still yours to write.\n"
         )
     return "".join(parts)
 
@@ -701,7 +831,7 @@ def build_system(*, mode="i2v", duration_s=8.0, pov=False, pov_gender="female",
                  explicit=False, dialogue_tier="standard", energy=5,
                  environment_block="", scenario_block="", camera_block="",
                  music_block="", intent="", seed=None, ref_counts=None,
-                 single_shot=False, **_ignored):
+                 single_shot=False, refmod=False, **_ignored):
     """System prompt for one H3 Base-mode generation.
 
     Signature deliberately matches `brain.build_system` so `generation_core` can
@@ -713,6 +843,8 @@ def build_system(*, mode="i2v", duration_s=8.0, pov=False, pov_gender="female",
     # (`_keyframes_fix_one_shot`); a start picture alone may cut after it.
     if tag == "ref2va" and _keyframes_fix_one_shot(ref_counts):
         single_shot = True
+    transform = is_transformation(intent)
+    single_shot = single_shot or transform
     lo, hi = shot_budget(duration_s, tag, single_shot)
     d = max(MIN_DURATION_S, min(MAX_DURATION_S, float(duration_s or 8)))
     # ref_counts arrives straight off an HTTP body, so take only the keys we
@@ -730,11 +862,12 @@ def build_system(*, mode="i2v", duration_s=8.0, pov=False, pov_gender="female",
         _i2va_head() if tag == "i2va"
         else _fl2va_head(duration_s) if tag == "fl2va"
         else _l2va_head(duration_s) if tag == "l2va"
-        else _ref2va_head(**counts, roles=roles) + _ref2va_extras(ref_counts) if tag == "ref2va"
+        else _ref2va_head(**counts, roles=roles, audio_roles=_audio_roles(ref_counts)) + _ref2va_extras(ref_counts) if tag == "ref2va"
         else _continue_head() if tag == "cont"
         else _t2va_head(), "\n",
         _FIELDS, "\n",
         _TIMELINE, "\n",
+        _TRANSFORM_RULE + "\n" if transform else "",
     ]
 
     parts.append(_SILENT if (dialogue_tier or "standard") == "none" else _DIALOGUE)
@@ -745,6 +878,8 @@ def build_system(*, mode="i2v", duration_s=8.0, pov=False, pov_gender="female",
     parts.append(_ONSCREEN_TEXT)
     if tag in ("i2va", "ref2va", "cont"):
         parts.append(_HOLD)
+    if refmod:
+        parts.append(_REFMOD_RULE_REF if tag == "ref2va" and counts["images"] else _REFMOD_RULE)
     parts.append(_energy_note(energy))
     parts.append(_SAFETY)
 
@@ -1220,7 +1355,7 @@ def finalize(text, mode="i2v", intent="", ref_counts=None, duration_s=None, sing
     elif tag == "l2va":
         line, probe = _l2va_line(duration_s), _ALIGN_PREFIX
     elif tag == "ref2va":
-        line, probe = _ref2va_line(**counts, roles=roles), _REF2VA_PREFIX
+        line, probe = _ref2va_line(**counts, roles=roles, audio_roles=_audio_roles(ref_counts)), _REF2VA_PREFIX
     else:
         line = probe = None
     if probe:
@@ -1272,7 +1407,8 @@ def finalize(text, mode="i2v", intent="", ref_counts=None, duration_s=None, sing
         lambda m: "%s 00:%06.3f" % (m.group(1), float(m.group(2))), body))
     out = _TS.sub(_normalise_timestamp, out)
     # One shot: the frame-to-frame tasks, a later keyframe, or the form asking for it.
-    one_shot = tag in ("fl2va", "l2va") or bool(single_shot) or (tag == "ref2va" and _keyframes_fix_one_shot(ref_counts))
+    one_shot = (tag in ("fl2va", "l2va") or bool(single_shot) or is_transformation(intent)
+                or (tag == "ref2va" and _keyframes_fix_one_shot(ref_counts)))
     out = _restore_shot_markers(out, one_shot=one_shot)
     if one_shot:
         out = _keep_one_shot(out)
@@ -1302,8 +1438,10 @@ def finalize(text, mode="i2v", intent="", ref_counts=None, duration_s=None, sing
         out = _drop_shown_frames(out, counts)
     if tag == "ref2va":
         out = _clean_declaration(out)
-        out = _name_every_reference(out, counts, roles)
+        out = _name_every_reference(out, counts, roles, _audio_roles(ref_counts))
         out = _enforce_role_markers(out, counts, roles)
+        # Before the pictures: each binds at the head of the description, so the pictures end up first (as the app).
+        out = _enforce_audio_roles(out, counts, _audio_roles(ref_counts))
         out = _bind_roled_pictures(out, counts, roles)
     if tag == "cont":
         # A vision model shown a picture reaches for the tag vocabulary anyway;
@@ -1414,7 +1552,7 @@ def _clean_declaration(out):
     return " ".join([_REF2VA_PREFIX] + clauses) + sep + rest
 
 
-def _name_every_reference(out, counts, roles=()):
+def _name_every_reference(out, counts, roles=(), audio_roles=()):
     """Append any attached reference the model forgot to the declaration line.
 
     Observed live from Gemma-26B on 2026-08-11 with one image, one video and one
@@ -1434,7 +1572,7 @@ def _name_every_reference(out, counts, roles=()):
     missing = [t for t in expected if t not in out.partition(chr(10))[0]]
     if not missing:
         return out
-    add = " ".join("%s is %s." % (t, ref_marker(roles, i, t))
+    add = " ".join("%s is %s." % (t, ref_marker(roles, i, t, audio_roles))
                    for i, t in enumerate(expected) if t in missing)
     lines = out.split("\n")
     # finalize has already guaranteed the declaration is line 0.
@@ -1486,6 +1624,32 @@ def _enforce_role_markers(out, counts, roles=()):
     return head + sep + rest
 
 
+def _enforce_audio_roles(out, counts, audio_roles=()):
+    """A roled sound keeps its marker and its sentence, whatever the writer did with them.
+
+    The marker on the declaration line is replaced (a writer declares every <Audio> `reference`, the head's
+    generic example); the sentence goes at the head of the description field when the body lacks it, the
+    guide's slot for a sentence before [Shot 1]. A fully_copy line carries its words in its own <d>, so the
+    line H3 copies is named word for word even when the writer wrote other dialogue. No roles: untouched.
+    """
+    sounds = [(i, r) for i, r in enumerate(list(audio_roles or [])[:int(counts.get("audios") or 0)]) if r]
+    if not sounds:
+        return out
+    head, sep, body = out.partition(chr(10))
+    if head.startswith(_REF2VA_PREFIX):
+        for i, r in sounds:
+            tag = "<Audio %d>" % (i + 1)
+            head = re.sub(r"%s[ ]+is[ ]+[a-z_]+" % re.escape(tag), "%s is %s" % (tag, _AUDIO_ROLE_MARKER[r["kind"]]), head)
+    missing = [_audio_bind(r, i) for i, r in sounds if _audio_bind(r, i) not in body]
+    field = _FIELD_ORDER[0]
+    if missing and field in body:
+        at = body.find(field) + len(field)
+        rest = body[at:]
+        lead = len(rest) - len(rest.lstrip())
+        body = body[:at] + rest[:lead] + " ".join(missing) + " " + rest[lead:]
+    return head + sep + body
+
+
 def _bind_roled_pictures(out, counts, roles=()):
     """Make the body cite each roled picture by its own tag.
 
@@ -1535,6 +1699,16 @@ def _bind_roled_pictures(out, counts, roles=()):
 
 def _self_check():
     """python h3_brain.py — the smallest thing that fails if the contract breaks."""
+    # A RefMod gives H3 the lead's face directly: the writer is told not to invent one, in every mode.
+    for m in ("t2v", "i2v", "fl2v", "continue"):
+        assert _REFMOD_RULE in build_system(mode=m, refmod=True), m
+        assert _REFMOD_RULE not in build_system(mode=m), m
+    # A routed render (reference mode, keyframes only) has no <Picture N> to name the lead by: the plain rule.
+    assert _REFMOD_RULE in build_system(mode="ref2v", refmod=True, ref_counts={"images": 0, "keyframes": [{"slot": "start", "at_s": 0}]})
+    # With references the lead keeps her <Picture N> tag: the reference wording, never "call her the woman".
+    ref = build_system(mode="ref2v", refmod=True, ref_counts={"images": 2, "image_roles": [None, "location"]})
+    assert _REFMOD_RULE_REF in ref and _REFMOD_RULE not in ref, "reference mode lost its picture binding"
+    assert _REFMOD_RULE_REF not in build_system(mode="ref2v", ref_counts={"images": 2})
     # Roled pictures are bound in the body: wrong numbers re-numbered, a
     # picture the prose never names bound before [Shot 1], the rest untouched.
     counts3 = {"images": 3, "videos": 0, "audios": 0}
@@ -1579,6 +1753,7 @@ def _self_check():
     assert "integrated_multimodal_description:" in t2va
     assert "TEXT-TO-VIDEO" in t2va and "IMAGE-TO-VIDEO" not in t2va
     assert _I2VA_LINE in i2va
+    assert "- SKIN is natural and matte" in t2va and "- SKIN is natural and matte" in i2va
 
     ref2va = build_system(mode="ref2v", duration_s=8)
     assert _REF2VA_LINE in ref2va
@@ -1882,6 +2057,23 @@ def _self_check():
     # default — a caller that never heard of it must budget exactly as before.
     assert shot_budget(14, "t2va", True) == (1, 1)
     assert shot_budget(14, "i2va", single_shot=True) == (1, 1)
+    # A body transformation is one shot with its own rule; anything else is untouched.
+    grow = "she drinks the serum and her muscles grow until her top tears"
+    assert is_transformation(grow) and is_transformation("Muscle growth, slow") and is_transformation("her body transforms")
+    assert is_transformation("Her biceps swell. Her thighs expand.") and is_transformation("she bulks up")
+    assert is_transformation("She sips the drink, and slowly her shoulders and chest grow huge")
+    assert is_transformation("she grows bigger and stronger") and is_transformation("She transforms into a giantess")
+    assert not is_transformation("she walks through a night market") and not is_transformation("a bulky winter jacket")
+    # Ordinary change words without a body in the same sentence stay ordinary.
+    for plain in ("the crowd grows louder", "her smile grows", "the city expands below her",
+                  "the room transforms into a ballroom", "the crowd grows louder. She flexes her arms."):
+        assert not is_transformation(plain), plain
+    gs = build_system(mode="i2v", duration_s=14, intent=grow)
+    assert "1-1 shots" in gs and "TRANSFORMATION" in gs, gs
+    assert "TRANSFORMATION" not in build_system(mode="i2v", duration_s=14, intent="she walks and smiles")
+    assert "[Shot 2]" not in finalize(
+        "integrated_multimodal_description: [Shot 1] Her arms swell. [Shot 2] At 00:05.000, the camera cuts to her back.\n"
+        "overall_soundscape: Breathing.\nnon_diegetic_music: N/A", mode="t2v", intent=grow, duration_s=14)
     assert shot_budget(14, "t2va") == (3, 5)
     assert "1-1 shots" in build_system(mode="i2v", duration_s=14, single_shot=True)
     assert "3-5 shots" in build_system(mode="i2v", duration_s=14)
@@ -2243,6 +2435,37 @@ def _self_check():
         assert "[Shot 2]" not in finalize(cut, mode=mode, duration_s=8), mode
     # Without keyframes a reference render may still cut.
     assert "[Shot 2] At 00:05.000" in finalize(cut, mode="ref2v", ref_counts={"images": 1, "image_roles": ["face"]}, duration_s=8)
+
+    # Generate Audio's sound roles (2026-12-01): a voice keeps `reference` and its timbre sentence; an exact
+    # line keeps `fully_copy` and its <d> line word for word, whatever the writer did with them.
+    line_rc = {"audios": 1, "audio_roles": [{"kind": "line", "words": "Ich kann nicht glauben", "language": "German"}]}
+    line_head = build_system(mode="ref2v", duration_s=8, ref_counts=line_rc)
+    assert "<Audio 1> is fully_copy." in line_head, line_head
+    assert "<d>[German] Ich kann nicht glauben</d>" in line_head, line_head
+    # The words live in the bound sentence only; a writer told to also speak them in the timeline wrote them twice.
+    assert line_head.count("Ich kann nicht glauben") == 1, line_head
+    assert "without writing its words again" in line_head, line_head
+    drifted = ("For the target video, the attached references are used as follows: <Audio 1> is reference.\n\n"
+               "integrated_multimodal_description: [Shot 1] She says <d>[German] Hallo du.</d>"
+               "\n\noverall_soundscape: Room tone.\n\nnon_diegetic_music: N/A")
+    kept = finalize(drifted, mode="ref2v", ref_counts=line_rc, duration_s=8)
+    assert kept.split("\n")[0].endswith("<Audio 1> is fully_copy."), kept
+    assert ("integrated_multimodal_description: <Audio 1> is the dialogue of the speaker (S1), reused exactly as it is: "
+            "<d>[German] Ich kann nicht glauben</d> [Shot 1]") in kept, kept
+    assert finalize(kept, mode="ref2v", ref_counts=line_rc, duration_s=8) == kept      # repairs once
+    voice_rc = {"images": 1, "image_roles": ["character"], "audios": 1, "audio_roles": [{"kind": "voice"}]}
+    voiced = finalize(drifted.replace("<Audio 1> is reference.", "<Picture 1> is fully_preserved. <Audio 1> is fully_copy."),
+                      mode="ref2v", ref_counts=voice_rc, duration_s=8)
+    assert voiced.split("\n")[0].endswith("<Picture 1> is fully_preserved. <Audio 1> is reference."), voiced
+    assert "<Audio 1> is the voice-timbre reference for the speaker (S1)." in voiced, voiced
+    assert voiced.index("person from <Picture 1>") < voiced.index("voice-timbre"), voiced   # pictures first, as the app
+    assert "voice-timbre reference for the speaker (S1)" in build_system(mode="ref2v", duration_s=8, ref_counts=voice_rc)
+    # No sound roles: byte-identical to the doctrine before them.
+    plain_rc = {"images": 1, "image_roles": ["character"], "audios": 1}
+    assert build_system(mode="ref2v", duration_s=8, ref_counts=plain_rc) == \
+        build_system(mode="ref2v", duration_s=8, ref_counts={**plain_rc, "audio_roles": [None]})
+    assert finalize(drifted, mode="ref2v", ref_counts={"audios": 1}, duration_s=8) == \
+        finalize(drifted, mode="ref2v", ref_counts={"audios": 1, "audio_roles": [None]}, duration_s=8)
 
     print("h3_brain OK — t2va %d chars, i2va %d chars, ref2va %d chars"
           % (len(t2va), len(i2va), len(ref2va)))

@@ -10,5 +10,5 @@ export function proxy(req: NextRequest) {
 // (proxyClientMaxBodySize), so routes that take uploads — model files, backups,
 // clips through the ComfyUI proxy — are skipped here and call guard() themselves.
 export const config = {
-  matcher: '/api/((?!comfyui/|backup/upload|models/import|movies/import|movies/[^/]+/import|photo-edit/save|video/describe|film/v1/uploads).*)',
+  matcher: '/api/((?!comfyui/|backup/upload|models/import|movies/import|movies/[^/]+/import|movies/[^/]+/lut|photo-edit/save|photo-edit/projects|video/describe|film/v1/uploads|voices).*)',
 }

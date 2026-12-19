@@ -46,6 +46,13 @@ describe('fileInstalled', () => {
     expect(fileInstalled('a.safetensors', ['sdxl\\a.safetensors'])).toBe(true)
   })
 
+  it('a name with its own folder matches ComfyUI listing it with either separator (Windows lists sub\\x)', () => {
+    expect(fileInstalled('sub/x.safetensors', ['sub\\x.safetensors'])).toBe(true)
+    expect(fileInstalled('sub/x.safetensors', ['more\\sub\\x.safetensors'])).toBe(true)
+    expect(fileInstalled('sub\\x.safetensors', ['sub/x.safetensors'])).toBe(true)
+    expect(fileInstalled('sub/x.safetensors', ['other\\x.safetensors'])).toBe(false)
+  })
+
   it('does not match a name that merely ends the same way', () => {
     expect(fileInstalled('a.safetensors', ['xa.safetensors'])).toBe(false)
   })

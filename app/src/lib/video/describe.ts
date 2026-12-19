@@ -1,4 +1,5 @@
 import type { ComfyUIPrompt } from '@/types/comfyui'
+import type { VideoGenerationParams } from '@/types/video-workflow'
 import { cleanModelText } from '@/lib/prompts/clean-model-text'
 
 /** Krea2's text encoder — a Qwen3-VL-4B that can also write. H3's own 32B encoder cannot (it returns commas). */
@@ -12,12 +13,45 @@ const QUESTIONS: Record<string, string> = {
   location: `Describe the place in this picture for a video edit: the setting, time of day, light, main objects and colours. Ignore any people. ${ONLY}`,
   prop: `Describe the main object in this picture for a video edit: what it is, its shape, material and colours. Ignore any person. ${ONLY}`,
   style: `Describe the visual style of this picture: medium, linework, colour palette, shading and texture. Do not name artists. ${ONLY}`,
+  // Swap person (Character Swap's {details}, spec 2026-11-30): the round of 2026-11-29's question, verbatim.
+  body: 'Describe this person from head to toe on one line: start with the gender (woman or man), then hair, face, build, clothing and shoes, as a comma-separated list with no article and no full stop.',
 }
 const HEAD = `Describe this person's head for an identity reference: sex, apparent age, face shape, skin tone, eye colour, hair (colour, length, style), facial hair, glasses or jewelry. ${ONLY}`
 const OTHER = `Describe the main subject of this picture for a video edit. ${ONLY}`
 
 export function describeQuestion(role: string | null, head: boolean): string {
   return head ? HEAD : QUESTIONS[role ?? ''] ?? OTHER
+}
+
+/**
+ * Which describer writes an automatic description (Swap person, spec 2026-11-30): the user's own choice from
+ * Advanced's "Describe pictures" while it still works; else the built-in one (Krea2's encoder) when installed; else
+ * the first Ollama model with vision; else none, and the user types.
+ */
+export function pickDescriber(choice: string | undefined, builtinReady: boolean, visionModels: string[]): string | null {
+  if (choice === 'builtin' && builtinReady) return choice
+  if (choice?.startsWith('ollama:') && visionModels.includes(choice.slice('ollama:'.length))) return choice
+  if (builtinReady) return 'builtin'
+  return visionModels.length ? `ollama:${visionModels[0]}` : null
+}
+
+/**
+ * An automatic description lands only in an empty words box, and only while the picture it describes is still the
+ * task's picture: typed words always win, a stale answer is dropped.
+ */
+export function takeDescription(p: VideoGenerationParams, asked: { file: string; text: string }): VideoGenerationParams {
+  // Only while Swap person is still the task: the answer can come 120 s later (final review, 2026-11-30).
+  if (p.editVideoTask !== 'swap-person' || p.editPictures?.[0] !== asked.file || p.prompt.trim() !== '' || !asked.text.trim()) return p
+  return { ...p, prompt: asked.text.trim() }
+}
+
+/**
+ * A replaced picture must not keep the old picture's description (final review, 2026-11-30): while the words are still
+ * exactly what the describer wrote for `last`, a new picture empties them, so it is described in turn. Typed words stay.
+ */
+export function clearAutoDescription(p: VideoGenerationParams, last: { file: string; text: string } | null): VideoGenerationParams {
+  if (!last || p.editVideoTask !== 'swap-person' || p.editPictures?.[0] === last.file || p.prompt.trim() !== last.text.trim()) return p
+  return { ...p, prompt: '' }
 }
 
 /**

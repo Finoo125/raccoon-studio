@@ -41,3 +41,17 @@ export function appendFilmGrain(wf: ComfyUIPrompt, saveNodeId: string, opts: Fil
 
   wf[saveNodeId].inputs.images = ['grain:film', 0]
 }
+
+/**
+ * The graph without its film grain (Film API `grain: false`): what read a grain node reads the picture that went into
+ * it. For pictures that are edited again: every edit would add its own 4 % on top of the last.
+ */
+export function removeFilmGrain(wf: ComfyUIPrompt): void {
+  for (const [id, node] of Object.entries(wf)) {
+    if (node.class_type !== 'Film Grain') continue
+    for (const other of Object.values(wf)) {
+      for (const [k, v] of Object.entries(other.inputs)) if (Array.isArray(v) && v[0] === id) other.inputs[k] = node.inputs.image
+    }
+    delete wf[id]
+  }
+}

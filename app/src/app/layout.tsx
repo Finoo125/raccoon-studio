@@ -3,6 +3,7 @@ import { Manrope, Chakra_Petch, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "./providers";
 import { isKiosk } from "@/lib/system/kiosk";
+import { EMBED_SCRIPT } from "@/lib/embed";
 
 // Clean, technical body text
 const manrope = Manrope({
@@ -50,6 +51,10 @@ export default function RootLayout({
       className={`${manrope.variable} ${jetbrainsMono.variable} ${chakraPetch.variable} h-full antialiased`}
       suppressHydrationWarning
     >
+      <head>
+        {/* Inside Raccoon Film Studio's frame: mark <html> before the first paint (lib/embed.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: EMBED_SCRIPT }} />
+      </head>
       <body className="min-h-full flex flex-col">
         <Providers kiosk={isKiosk()}>{children}</Providers>
       </body>

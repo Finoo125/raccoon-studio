@@ -95,8 +95,24 @@ export class ComfyUIWebSocket {
     private readonly wsBase: string = 'ws://127.0.0.1:8188/ws',
   ) {}
 
+  /**
+   * Opens one tick later, so a disconnect in the same tick never opens a socket.
+   * StrictMode (on under `next dev`, which is how the studio runs) mounts every
+   * effect twice: two sockets with one clientId, the first closed as the second
+   * opens. When ComfyUI handles that close after it has registered the second
+   * socket, its cleanup (`sockets.pop(sid)`, server.py) removes the second one too:
+   * that page then gets no progress and no result, and its job sits at "Queued…"
+   * for good. ComfyUI logs "Error processing WebSocket message: '<clientId>'" when it happens.
+   */
   connect() {
-    if (this.ws?.readyState === WebSocket.OPEN) return
+    if (this.closed) return
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = setTimeout(() => this.open(), 0)
+  }
+
+  private open() {
+    this.reconnectTimer = null
+    if (this.closed || this.ws?.readyState === WebSocket.OPEN) return
     this.ws = new WebSocket(`${this.wsBase}?clientId=${this.clientId}`)
     // Receive binary preview frames as ArrayBuffer so we can read the header.
     this.ws.binaryType = 'arraybuffer'

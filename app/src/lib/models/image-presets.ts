@@ -49,7 +49,7 @@ const ANIMA_SHARED_FILES: ModelFile[] = [
     name: 'qwen_image_vae.safetensors',
     path: 'vae',
     url: 'https://huggingface.co/circlestone-labs/Anima/resolve/main/split_files/vae/qwen_image_vae.safetensors',
-    sizeMb: 160,
+    sizeMb: 242,
   },
 ]
 
@@ -228,7 +228,7 @@ export const IMAGE_PRESETS: PresetDefinition[] = [
       {
         name: QWEN21_TURBO_UNET,
         path: 'diffusion_models',
-        url: `https://huggingface.co/Viggle/Qwen-Image-2.1-viggle-turbo/resolve/main/${QWEN21_TURBO_UNET}`,
+        url: `${QWEN21_HF}/diffusion_models/${QWEN21_TURBO_UNET}`,
         sizeMb: 6921,
       },
       ...QWEN21_SHARED_FILES,

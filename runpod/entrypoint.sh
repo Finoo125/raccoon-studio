@@ -179,8 +179,7 @@ nohup setsid bash "$ROOT/installer/start-comfyui-core.sh" \
 
 cd "$ROOT/app"
 # next start, never next dev — a dev server on a metered GPU is slower and
-# wasteful. But the installer deliberately never builds (desktop installs run
-# `next dev`), so `next start` only works if boot.sh's build succeeded; without
+# wasteful. `next start` only works if boot.sh's build succeeded; without
 # a BUILD_ID it exits immediately with "no production build" and the pod serves
 # nothing. Fall back rather than fail.
 if [ -f .next/BUILD_ID ]; then

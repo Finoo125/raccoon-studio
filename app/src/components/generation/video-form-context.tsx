@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { videoWorkflows, supportsSeedHunt, isLtxWorkflow } from '@/lib/workflows/video-index'
 import { useQueueStore } from '@/lib/comfyui/queue'
 import { useStudioStore, type StudioPrefill } from '@/lib/generation/studio-store'
+import { rolesFollowSounds } from '@/lib/audio/h3-handoff'
 import { saveInto } from '@/lib/generation/helper-render'
 import { unloadWriter, type EnhanceArgs } from '@/lib/comfyui/useCinematicEnhance'
 import { submitPrompt } from '@/lib/comfyui/submit'
@@ -25,37 +26,59 @@ import {
   H3_TURBO,
   H3_REF2V_TURBO_LORA,
   H3_REALISM_LORA,
+  H3_MATTE_LORA,
   H3_REF2VA_CKPT,
   H3_EROS,
   H3_HYBRID,
   H3_SPARSEREF,
   H3_PRISM,
-  H3_EDIT,
-  H3_EDIT_FFP_LORA,
   H3_KEYFRAME_SLOTS,
-  h3RefCheckpointReady,
+  h3EditSize,
+  h3RefCheckpointReady, h3RefCheckpointFor,
   h3RefCount,
   h3TurboTier,
   type H3TurboTier,
   type H3EditKind,
 } from '@/lib/workflows/minimax-h3'
+import { keepRefMod, listRefMods, withRefMod, type RefModEntry } from '@/lib/generation/refmods'
 import { useAddonLock, LTX_DIRECTOR_ADDON, PROMPT_HELPER_ADDON } from '@/lib/addons/useAddonLock'
 import { migrateWriterId, simpleLtxSettings } from '@/lib/prompt-builder/video-picks'
-import { editBlockReason, editInstallReason, refCheckpointReason, editHasInstruction } from '@/lib/video/edit-source'
+import { editBlockReason, editInstallReason, refCheckpointReason, editHasInstruction, editSourceRef, withVideoEditTask, EDIT_ARRIVAL_RESET, editFilesListed, EDIT_FILES_UNKNOWN, type EditFilesReady } from '@/lib/video/edit-source'
+import { withMarkedArea, markJobFields, restorableVideoMark, lostEverywhere } from '@/lib/video/edit-marks'
+import { useEditVideoMarks, trackFresh, markOpen } from '@/lib/generation/edit-video-marks-store'
+import { useEditMask } from '@/lib/generation/edit-mask-store'
+import type { MarkState } from '@/lib/video/edit-video-block'
+import { editVideoBlockReason } from '@/lib/video/edit-video-block'
+import { cutFromHandles } from '@/lib/generation/clip-compare'
+import { videoEditTaskById, videoEditTaskOf, videoStepLabel, type VideoEditTaskId } from '@/lib/workflows/video-edit-tasks'
+import { buildVideoFinishPrompt, EDIT_VIDEO_TOOL_PREFIX } from '@/lib/workflows/video-finish'
+import { editVideoJobs } from '@/lib/generation/edit-video-jobs'
+import { useEditVideoHistory, syncPictureOne, syncSeenAfter } from '@/lib/generation/edit-history'
+import { pageJobs } from '@/lib/generation/edit-versions'
+import { buildEditVideoSwapPrompt, editSwapModel, sharpenModel, VIDEO_SWAP_FILE_NODE } from '@/lib/workflows/video-face-swap'
+import { swapCapabilities } from '@/lib/generation/useVideoFaceSwap'
+import { v4 as uuidv4 } from 'uuid'
 import { visionShots } from '@/lib/workflows/director-timeline'
 import { lastFrameB64, shotVisionB64 } from './director/lane-media'
 import { clipViewUrl } from '@/lib/generation/useContinueVideo'
 import { buildEnhanceArgs, missingFrame } from '@/lib/comfyui/enhance-args'
 import { useUiMode, arriveAdvanced } from '@/lib/ui-mode'
-import { simpleVideoMode, simpleVideoValues, advancedVideoReasons } from '@/lib/workflows/simple-values'
+import { simpleVideoMode, simpleVideoValues, advancedVideoReasons, simpleEditVideoValues, advancedEditVideoReasons } from '@/lib/workflows/simple-values'
+import { VIDEO_FORM_KEYS, claimsPrefill, pageParams, type VideoPage } from '@/lib/workflows/video-page'
+import { embedKey, filmExtra, isEmbedded, prefillId, saveFilmSettings, tellSettled } from '@/lib/embed'
+import { estimateSeconds, secondsPerUnit } from '@/lib/generation/video-cost'
 
 /** Optional 2.4 GB download; the Face identity control stays disabled without it. */
 const FACE_ID_LORA = 'Best_FaceID_v1.0_LoRA.safetensors'
 /** Optional 554 MB download; on by default once it is installed. */
 const MOTION_LORA = 'VBVR-I2V-390K-R32.safetensors'
 
-// v2: the RaccoonVideoNodes control set — old saved shapes are ignored.
-const FORM_STORAGE_KEY = 'raccoon-studio:generate-videos-form:v2'
+/** What a page's form holds before anything is restored: Edit Video opens on H3's own defaults, in Edit. */
+function openingParams(page: VideoPage, base: VideoGenerationParams): VideoGenerationParams {
+  if (page === 'video') return base
+  const h3 = videoWorkflows.find((w) => w.id === 'minimax-h3')
+  return pageParams('edit', { ...base, ...(h3?.defaultParams ?? {}) })
+}
 
 /** Enhance settings that also feed the render graph (same key on both shapes). */
 const RENDER_SETTING_KEYS = new Set<keyof EnhanceSettingsValues>([
@@ -72,12 +95,12 @@ const RENDER_SETTING_KEYS = new Set<keyof EnhanceSettingsValues>([
  * restore/persist pair and the prefill effect move across untouched, and no
  * consumer has to memoise a selector.
  */
-function useVideoFormState() {
+function useVideoFormState(page: VideoPage) {
   const { clientId, addJob } = useQueueStore()
   // Whether a video job is in flight (queued or running). A boolean keeps the
   // zustand v5 selector reference-stable across renders.
   const hasActiveJob = useQueueStore((s) =>
-    s.jobs.some((j) => j.kind === 'video' && (j.status === 'pending' || j.status === 'running')),
+    pageJobs(s.jobs, page).some((j) => j.status === 'pending' || j.status === 'running'),
   )
   const lastJobSeed = useQueueStore((s) => {
     const j = s.jobs.find((job) => job.kind === 'video')
@@ -87,7 +110,7 @@ function useVideoFormState() {
   const setPrefill = useStudioStore((s) => s.setPrefill)
 
   const defaults = videoWorkflows[0]
-  const [params, setParams] = useState<VideoGenerationParams>({
+  const [params, setParams] = useState<VideoGenerationParams>(() => openingParams(page, {
     prompt: '',
     mode: 't2v',
     videoModel: defaults.id,
@@ -108,7 +131,7 @@ function useVideoFormState() {
     lora2: '', lora2Strength: 1,
     lora3: '', lora3Strength: 1,
     lora4: '', lora4Strength: 1,
-  })
+  }))
   const [settings, setSettings] = useState<EnhanceSettingsValues>({
     userIntent: '',
     model: '',
@@ -134,8 +157,12 @@ function useVideoFormState() {
   const [sparserefReady, setSparserefReady] = useState(false)
   const [prismReady, setPrismReady] = useState(false)
   const [realismReady, setRealismReady] = useState(false)
+  const [matteReady, setMatteReady] = useState(false)
+  // Saved RefMods (Tools → Create RefMod); null until ComfyUI answers, which never clears a remembered pick.
+  const [refMods, setRefMods] = useState<RefModEntry[] | null>(null)
   const { locked: directorLocked, loaded: addonsLoaded } = useAddonLock(LTX_DIRECTOR_ADDON)
-  const [editReady, setEditReady] = useState<Record<H3EditKind | 'ffp', boolean>>({ vfx: false, style: false, head: false, ffp: false })
+  // Unknown until ComfyUI has listed its LoRAs, and unknown counts as installed: nothing reads as missing meanwhile.
+  const [editReady, setEditReady] = useState<EditFilesReady>(EDIT_FILES_UNKNOWN)
   const { locked: promptHelperLocked, loaded: promptHelperLoaded } = useAddonLock(PROMPT_HELPER_ADDON)
   const [imageB64, setImageB64] = useState('')
   /** The end frame's base64, for the vision pass. Same lifetime as `imageB64`. */
@@ -147,9 +174,16 @@ function useVideoFormState() {
   const [huntCount, setHuntCount] = useState(0)
   // A Video Helper link's film folder and shot name for the next renders; form-local like huntCount (never persisted).
   const [helperSave, setHelperSave] = useState<StudioPrefill['helperSave']>()
+  // Edit Video: facts about the clip being edited that are not params. Each belongs to one clip,
+  // so it is stored with that clip and read only while it is still the clip to edit.
+  const [clipErrorFor, setClipErrorFor] = useState<{ source: string; error: string } | null>(null)
+  const [cutRangeFor, setCutRangeFor] = useState<{ source: string; startSec: number; endSec: number } | null>(null)
+  const [cutting, setCutting] = useState(false)
   const [restored, setRestored] = useState(false)
   // The restore found a saved session — only then is the opening pick someone's choice to keep.
   const hadSession = useRef(false)
+  /** An arriving clip's Video Editing handle (null: it came from elsewhere), until the sync puts it on the History. */
+  const pendingHandle = useRef<{ file: string; handle: { projectId: string; clipId: string } | null } | undefined>(undefined)
   // The UNETLoader check below has settled (answered or failed).
   const [unetAnswered, setUnetAnswered] = useState(false)
 
@@ -159,7 +193,8 @@ function useVideoFormState() {
   // workflow this build does not have (stale localStorage from an older install).
   // Simple renders Edit/Director sessions as t2v (spec §3): the stored mode stays for Advanced.
   const simple = useUiMode() === 'simple'
-  const effectiveMode = simple ? simpleVideoMode(params.mode) : params.mode
+  // Edit Video is Edit in both modes; only Generate Video's Simple maps a leftover mode.
+  const effectiveMode = page === 'edit' ? 'edit' : simple ? simpleVideoMode(params.mode) : params.mode
   const workflow =
     effectiveMode === 'director'
       ? (videoWorkflows.find((w) => w.id === 'ltx23-director') ?? defaults)
@@ -190,16 +225,27 @@ function useVideoFormState() {
   // stands in for Generate. Waits for the UNETLoader answer so its "file gone →
   // base" reset cannot land after this and undo the pick.
   const videoChecked = useRef(false)
+  /** Film Studio's frame waits for a prefill (`?prefill=`): it says "settled" once that has landed, not before. */
+  const awaitingPrefill = useRef(page === 'video' && typeof window !== 'undefined' && isEmbedded() && !!prefillId(window.location.search))
+  /** The prefill to fetch, taken once: a second run of the effect (StrictMode) finds it gone and does nothing. */
+  const prefillToFetch = useRef(page === 'video' && typeof window !== 'undefined' && isEmbedded() ? prefillId(window.location.search) : null)
+  /** Every render this frame sends is tagged with the prefill it opened with (Film API `tagged`): read once, at mount. */
+  const filmTag = useRef(page === 'video' && typeof window !== 'undefined' && isEmbedded() ? prefillId(window.location.search) : null)
+  // The arriving prefill wants reference mode and names no checkpoint (`h3RefCheckpointFor`).
+  const refHandoff = useRef(false)
   useEffect(() => {
     if (videoChecked.current || !restored || !onDisk || !unetAnswered || params.mode === 'director') return
     videoChecked.current = true
+    if (!awaitingPrefill.current) tellSettled()
     const has = (id: string, ckpt?: H3CheckpointId) =>
       videoFilesFor(id, ckpt, params.mode, prismCompact).every((f) => onDisk.has(f))
     // A fresh browser has no pick of its own: LTX is only the built-in default.
     if (hadSession.current && has(workflow.id, h3Ckpt)) return
-    const picks: { id: string; ckpt?: H3CheckpointId }[] = [
+    const all: { id: string; ckpt?: H3CheckpointId }[] = [
       { id: 'minimax-h3', ckpt: 'prism' }, { id: 'minimax-h3', ckpt: 'hybrid' }, { id: 'minimax-h3', ckpt: 'eros' }, { id: 'minimax-h3', ckpt: 'base' }, { id: 'ltx23' },
     ]
+    // Edit Video is H3 only.
+    const picks = page === 'edit' ? all.filter((p) => p.id === 'minimax-h3') : all
     const next = picks.find((p) => has(p.id, p.ckpt)) ?? picks[0]
     const w = videoWorkflows.find((x) => x.id === next.id)!
     // One-time correction once the disk has answered (no set-state-in-effect
@@ -209,7 +255,7 @@ function useVideoFormState() {
       ...(w.id === p.videoModel ? {} : { ...w.defaultParams, videoModel: w.id, mode: p.mode }),
       ...(next.ckpt ? { h3Checkpoint: next.ckpt } : {}),
     }))
-  }, [restored, onDisk, unetAnswered, params.mode, workflow.id, h3Ckpt, prismCompact])
+  }, [page, restored, onDisk, unetAnswered, params.mode, workflow.id, h3Ckpt, prismCompact])
 
   // Keep the timeline's clock matching the form's — duration and fps are form
   // controls, but the timeline ruler and the serializer's frame maths both read
@@ -314,17 +360,20 @@ function useVideoFormState() {
             ? (p.realismLora === undefined ? { ...p, realismLora: true } : p)
             : (p.realismLora ? { ...p, realismLora: false } : p),
         )
+        // Matte skin (Realism Slider): the same rule — default-on once installed (owner, 2026-12-03).
+        const matte = Array.isArray(names) && assetInstalled(H3_MATTE_LORA, installed)
+        setMatteReady(matte)
+        setParams((p) =>
+          matte
+            ? (p.matteSkin === undefined ? { ...p, matteSkin: true } : p)
+            : (p.matteSkin ? { ...p, matteSkin: false } : p),
+        )
 
         // Edit mode's LoRAs: one per kind, plus the first-frame one. A persisted
         // pick of a kind whose file is gone would 400 at validation behind a
         // disabled button, so it moves to the first installed one.
-        const has = (name: string) => Array.isArray(names) && assetInstalled(name, installed)
-        const edit: Record<H3EditKind | 'ffp', boolean> = {
-          vfx: has(H3_EDIT.vfx.lora),
-          style: has(H3_EDIT.style.lora),
-          head: has(H3_EDIT.head.lora),
-          ffp: has(H3_EDIT_FFP_LORA),
-        }
+        // A list that could not be read leaves them unknown (ComfyUI off or still starting): see `editFilesListed`.
+        const edit = editFilesListed(names) ?? EDIT_FILES_UNKNOWN
         setEditReady(edit)
         // An unset kind is settled here too: the builder defaults to vfx, which
         // is the wrong file on a machine without it.
@@ -385,8 +434,14 @@ function useVideoFormState() {
         // back to it in the UI. Same reasoning as the Director add-on guard below.
         // After the checkpoint resets above, so it judges the pick that remains:
         // Eros and the Hybrid serve reference mode without the stock ref2va file.
-        if (Array.isArray(names)) setParams((p) => (p.mode === 'ref2v' &&
-          !h3RefCheckpointReady(p.h3Checkpoint, { ref2v: ready, eros, hybrid, sparseref, prism }) ? { ...p, mode: 't2v' } : p))
+        // A hand-off into reference mode that names no checkpoint (Generate Audio's voice or line) takes one that
+        // can run it rather than lose its sound to Text → Video.
+        if (Array.isArray(names)) setParams((p) => {
+          const can = { ref2v: ready, eros, hybrid, sparseref, prism }
+          if (p.mode !== 'ref2v' || h3RefCheckpointReady(p.h3Checkpoint, can)) return p
+          const other = refHandoff.current ? h3RefCheckpointFor(p.h3Checkpoint, can) : null
+          return other ? { ...p, h3Checkpoint: other } : { ...p, mode: 't2v' }
+        })
       })
       .catch(() => {})
       .finally(() => { if (alive) setUnetAnswered(true) })
@@ -396,15 +451,16 @@ function useVideoFormState() {
   // Restore saved params + settings on mount.
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(FORM_STORAGE_KEY)
+      const raw = localStorage.getItem(embedKey(VIDEO_FORM_KEYS[page]))
       if (raw) {
         const saved = JSON.parse(raw) as { params?: Partial<VideoGenerationParams>; settings?: Partial<EnhanceSettingsValues> }
+        // A session saved in Edit (before Edit had its own page) opens Generate Video as Text → Video.
         // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time restore
-        if (saved.params) setParams((p) => ({ ...p, ...saved.params, inputImage: undefined, refImages: undefined,
+        if (saved.params) setParams((p) => pageParams(page, { ...p, ...saved.params, inputImage: undefined, refImages: undefined,
           // Same reason as refImages: input/ filenames that may be gone.
           keyframes: undefined,
-          refVideos: undefined, refAudios: undefined, editSource: undefined, editSourceWidth: undefined,
-          editSourceHeight: undefined, editSourceFrames: undefined, editSourceHasAudio: undefined,
+          refVideos: undefined, refAudios: undefined, refAudioRoles: undefined, editSource: undefined, editSourceWidth: undefined,
+          editSourceHeight: undefined, editSourceFrames: undefined, editSourceHasAudio: undefined, editSourceFps: undefined,
           editPictures: undefined, editPictureRoles: undefined, editFirstFrame: undefined, editFaceChecked: undefined,
           editPictureNotes: undefined }))
         // A form saved before the writer picker holds "None" or a bare Ollama name.
@@ -413,11 +469,12 @@ function useVideoFormState() {
       }
     } catch { /* ignore */ }
     setRestored(true)
-  }, [])
+  }, [page])
 
   // Director (or any caller) prefill: override prompt/params and lock an i2v seed.
   useEffect(() => {
-    if (!prefill) return
+    // A prefill belongs to one page: an edit waits for Edit Video, anything else for Generate Video.
+    if (!prefill || !claimsPrefill(page, prefill.params)) return
     /**
      * Honour `prefill.workflowId` by switching the model it names.
      *
@@ -439,10 +496,14 @@ function useVideoFormState() {
       (w) => w.id === prefill.workflowId && w.id !== 'ltx23-director',
     )
     // `prefill.params` last so a caller that sets `videoModel` explicitly still wins.
+    // An arriving edit decides its own task: the form's is reset first, so a job from before tasks
+    // (no `editVideoTask`) reads as the task its kind names and renders the graph it rendered then.
+    const fresh = page === 'edit' ? EDIT_ARRIVAL_RESET : {}
+    refHandoff.current = named?.id === 'minimax-h3' && prefill.params.mode === 'ref2v' && !prefill.params.h3Checkpoint
     // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing form from prefill store
-    setParams((p) => ({ ...p, ...(named ? { videoModel: named.id } : {}), ...prefill.params }))
-    // A send that needs Advanced (Edit, an end frame, LoRAs, several takes) switches to it.
-    arriveAdvanced(advancedVideoReasons(prefill.params, prefill.huntCount))
+    setParams((p) => pageParams(page, { ...p, ...fresh, ...(named ? { videoModel: named.id } : {}), ...rolesFollowSounds(prefill.params) }))
+    // A send that needs Advanced (an end frame, LoRAs, several takes) switches to it.
+    arriveAdvanced(page === 'edit' ? advancedEditVideoReasons(prefill.params) : advancedVideoReasons(prefill.params, prefill.huntCount))
     // A send that names its model is a pick, like the image form's ?workflow= link: the opening check leaves it alone.
     if (named || prefill.params.videoModel) videoChecked.current = true
     if (prefill.videoSeed) {
@@ -475,8 +536,24 @@ function useVideoFormState() {
     if (prefill.huntCount !== undefined) setHuntCount(prefill.huntCount)
     // Any other prefill (a gallery Send to, the next link) ends the last link's save target.
     setHelperSave(prefill.helperSave)
+    // Edit with AI's handle goes on the History the arriving clip starts (or already is): the next sync takes it.
+    if (page === 'edit' && prefill.params.editSource) pendingHandle.current = { file: prefill.params.editSource, handle: prefill.videoEditing ?? null }
     setPrefill(null)
-  }, [prefill, setPrefill])
+    if (awaitingPrefill.current) { awaitingPrefill.current = false; tellSettled() }
+  }, [page, prefill, setPrefill])
+
+  // Film Studio's story map opens this page with `?prefill=<id>` (Film API prefills): fetched once, it fills the form
+  // through the store like any other prefill; then the address loses it, as `?ref=` does on Generate.
+  useEffect(() => {
+    const id = prefillToFetch.current
+    if (!id) return
+    prefillToFetch.current = null
+    window.history.replaceState(null, '', window.location.pathname)
+    fetch(`/api/film/v1/prefills/${id}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b: { prefill?: StudioPrefill } | null) => { if (b?.prefill) setPrefill(b.prefill); else throw new Error('gone') })
+      .catch(() => { awaitingPrefill.current = false; tellSettled() })
+  }, [setPrefill])
 
   // Director is a supporter add-on, and `mode` is persisted — so a session that
   // had it unlocked (or predates the gate) would restore straight into a mode
@@ -492,18 +569,18 @@ function useVideoFormState() {
   // Edit is H3's: on LTX there is no button for it, so the mode must not
   // survive a model switch.
   useEffect(() => {
-    if (params.mode === 'edit' && isLtxWorkflow(workflow.id)) {
+    if (page === 'video' && params.mode === 'edit' && isLtxWorkflow(workflow.id)) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- mode follows the model
       setParams((p) => ({ ...p, mode: 't2v' }))
     }
-  }, [params.mode, workflow.id])
+  }, [page, params.mode, workflow.id])
 
   // Persist params + settings (never the uploaded image, never the LoRA slots —
   // a restored stale LoRA that was uninstalled breaks ComfyUI validation).
   useEffect(() => {
     if (!restored) return
     try {
-      localStorage.setItem(FORM_STORAGE_KEY, JSON.stringify({
+      localStorage.setItem(embedKey(VIDEO_FORM_KEYS[page]), JSON.stringify({
         params: {
           ...params,
           inputImage: undefined,
@@ -519,7 +596,12 @@ function useVideoFormState() {
           refImages: undefined,
           refVideos: undefined,
           refAudios: undefined,
+          refAudioRoles: undefined,
           keyframes: undefined,
+          // A mark's files belong to the clip on the canvas, stamped per job at Generate: never saved with the form.
+          editTrack: undefined,
+          editKeys: undefined,
+          editMarkFollow: undefined,
           // Same reason again, and one more: continuing is a deliberate act
           // aimed at a specific clip. Restoring it a week later would silently
           // chain onto something the user has forgotten about — or, once that
@@ -531,12 +613,14 @@ function useVideoFormState() {
           editSourceHeight: undefined,
           editSourceFrames: undefined,
           editSourceHasAudio: undefined,
+          editSourceFps: undefined,
           // Same reason: input/ pictures that may be gone.
           editPictures: undefined,
           editPictureRoles: undefined,
           editPictureNotes: undefined,
           editFirstFrame: undefined,
           editFaceChecked: undefined,
+          editSwapFaces: undefined,
           lora1: undefined, lora1Strength: undefined,
           lora2: undefined, lora2Strength: undefined,
           lora3: undefined, lora3Strength: undefined,
@@ -545,7 +629,7 @@ function useVideoFormState() {
         settings,
       }))
     } catch { /* quota — non-fatal */ }
-  }, [restored, params, settings])
+  }, [page, restored, params, settings])
 
   const set = useCallback(
     <K extends keyof VideoGenerationParams>(key: K, value: VideoGenerationParams[K]) =>
@@ -604,9 +688,31 @@ function useVideoFormState() {
   // estimate, the length row and the Edit block read this, so a session saved in Edit
   // renders and reads as Words in Simple.
   // Memoised because enhanceArgsFor (a useCallback, like every handler here) depends on it.
+  // Each page lays its own overlay: Generate Video's maps Edit to Words and clears its clip.
+  // A marked area renders Exactly with no edited first frame (`withMarkedArea`); the panel shows both greyed.
+  // The saved RefMods, once per mount (the Tools page is another route, so coming back re-reads them). A pick the list
+  // proves gone is dropped; an offline engine (null) never drops one.
+  useEffect(() => {
+    let alive = true
+    void listRefMods().then((list) => {
+      if (!alive) return
+      setRefMods(list)
+      if (list) setParams((p) => (keepRefMod(p.refMod, list) === p.refMod ? p : { ...p, refMod: undefined }))
+    })
+    return () => { alive = false }
+  }, [])
+
+  // A RefMod rides only on H3 and a checkpoint that takes references (spec 2026-12-05); the picker shows why not.
+  const refModUsable = workflow.id === 'minimax-h3'
+    && h3RefCheckpointReady(params.h3Checkpoint, { ref2v: ref2vReady, eros: erosReady, hybrid: hybridReady, sparseref: sparserefReady, prism: prismReady })
   const renderParams: VideoGenerationParams = useMemo(
-    () => (simple ? { ...params, ...simpleVideoValues(params, { motionReady, realismReady }) } : params),
-    [simple, params, motionReady, realismReady],
+    () => withRefMod(
+      !simple ? (page === 'edit' ? withMarkedArea(params) : params)
+        : page === 'edit' ? withMarkedArea({ ...params, ...simpleEditVideoValues(params, { realismReady, matteReady }) })
+        : { ...params, ...simpleVideoValues(params, { motionReady, realismReady, matteReady }) },
+      refMods, refModUsable,
+    ),
+    [simple, page, params, motionReady, realismReady, matteReady, refMods, refModUsable],
   )
 
   /**
@@ -651,12 +757,222 @@ function useVideoFormState() {
     locked: promptHelperLocked && !(renderParams.mode === 'director' && !directorLocked),
   }
 
-  // Every path into Edit lands here before Generate: the button, the toast.
-  const editBlock = editBlockReason(renderParams) ?? editInstallReason(renderParams, { editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady })
+  // ── Edit Video ──────────────────────────────────────────────────────────────
+  // The task that renders: the form's own, or for a job from before tasks the one its kind names.
+  const task = videoEditTaskById(videoEditTaskOf(renderParams))
+  // Follow an edited frame: the card Viggle needs.
+  const vramGb = hw?.vramGb ?? null
+  const editSource = params.editSource
+  const clipError = clipErrorFor && clipErrorFor.source === editSource ? clipErrorFor.error : null
+  const cutStart = cutRangeFor && cutRangeFor.source === editSource ? cutRangeFor.startSec : null
+  const cutEnd = cutRangeFor && cutRangeFor.source === editSource ? cutRangeFor.endSec : null
+  const cutRange = useMemo(() => (cutStart === null || cutEnd === null ? null : { startSec: cutStart, endSec: cutEnd }), [cutStart, cutEnd])
+  // The part Cut keeps, in frames an edit renders in full; null while no usable part is picked.
+  const cutFrames = cutRange ? cutFromHandles(cutRange.startSec, cutRange.endSec)?.frames ?? null : null
+  const setClipError = useCallback((source: string, error: string | null) => setClipErrorFor(error ? { source, error } : null), [])
+  const setCutRange = useCallback(
+    (range: { startSec: number; endSec: number } | null) => setCutRangeFor(range && editSource ? { source: editSource, ...range } : null),
+    [editSource],
+  )
+  const pickTask = useCallback((id: VideoEditTaskId) => setParams((p) => withVideoEditTask(p, id)), [])
+
+  // ── Mark an area (spec 2026-11-29): the canvas's keys and follow, as Generate needs to know them ──
+  const markKeys = useEditVideoMarks((s) => s.keys)
+  const markTrack = useEditVideoMarks((s) => s.track)
+  const markFresh = useEditVideoMarks((s) => trackFresh(s, h3EditSize(renderParams)))
+  const markFollowing = useEditVideoMarks((s) => s.following)
+  const frameOpen = useEditVideoMarks((s) => markOpen(s))
+  // The live layer counts too: a frame being marked has no key until it is left.
+  const layerMarked = useEditMask((s) => s.marked)
+  const anyMark = markKeys.length > 0 || (page === 'edit' && layerMarked)
+  const mark: MarkState = useMemo(() => ({
+    marked: anyMark,
+    followed: !!markTrack,
+    fresh: markFresh,
+    following: markFollowing,
+    lostEverywhere: !!markTrack && lostEverywhere(markTrack.shares, markKeys.map((k) => k.frame)),
+    open: page === 'edit' && frameOpen,
+  }), [anyMark, markTrack, markKeys, markFresh, markFollowing, page, frameOpen])
+  // Marking something means "edit there": Where follows the first mark (it can be set back to Whole clip after).
+  useEffect(() => {
+    if (page !== 'edit' || !anyMark) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- following the canvas's mark store
+    setParams((p) => (videoEditTaskById(videoEditTaskOf(p)).where !== 'either' || p.editWhere === 'area' ? p : { ...p, editWhere: 'area' }))
+  }, [page, anyMark])
+  // Regenerate / Recent's reuse of a marked edit: its keys and follow go back to the canvas, onto the clip it was
+  // made from only. The form hands them over once, then drops them: from here on the canvas holds the mark.
+  const jobKeys = params.editKeys
+  const jobTrack = params.editTrack
+  useEffect(() => {
+    if (page !== 'edit' || (!jobKeys && !jobTrack)) return
+    const back = restorableVideoMark(params, params.editSource ?? null)
+    if (back) {
+      const marks = useEditVideoMarks.getState()
+      marks.setClip(params.editSource ?? null)
+      marks.set({ keys: back.keys, track: back.track, follow: back.follow, grow: back.grow, soft: back.soft })
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- consumed: the canvas holds the mark now
+    setParams((p) => ({ ...p, editTrack: undefined, editKeys: undefined, editMarkFollow: undefined, editGrow: undefined, editSoft: undefined }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per arriving mark
+  }, [page, jobKeys, jobTrack])
+
+  // Every path into an edit lands here before Generate: the button, the toast.
+  const editBlock = page === 'edit'
+    ? editVideoBlockReason(renderParams, task, { clipError, cutFrames, mark, vramGb, install: { editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady } })
+    : editBlockReason(renderParams) ?? editInstallReason(renderParams, { editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady })
+
+  // The clip to edit IS the History's current step (spec 2026-11-28, as Edit Image's picture 1). Whoever moved
+  // last wins: a new clip (upload, Gallery, Regenerate) starts or moves the History; a History move (a step
+  // click, a kept version, a cut) replaces the clip.
+  const editHistory = useEditVideoHistory((s) => s.history)
+  const historyHydrated = useEditVideoHistory((s) => s.hydrated)
+  const syncSeen = useRef<{ pictureOne?: string; currentFile?: string }>({})
+  useEffect(() => {
+    if (page === 'edit') useEditVideoHistory.getState().hydrate()
+  }, [page])
+  useEffect(() => {
+    if (page !== 'edit' || !restored || !historyHydrated) return
+    const action = syncPictureOne(editHistory, syncSeen.current, editSource)
+    const store = useEditVideoHistory.getState()
+    // A new or removed clip replaces a History with real steps: one click must not lose them for good.
+    if ((action.kind === 'start' || action.kind === 'clear') && editHistory.steps.length > 1) {
+      toast(action.kind === 'start' ? 'New clip, new History' : 'History cleared', {
+        description: `The ${editHistory.steps.length} steps before it are kept until you undo or replace it again.`,
+        action: { label: 'Undo', onClick: () => useEditVideoHistory.getState().restorePrevious() },
+      })
+    }
+    // The arriving clip's Video Editing handle, once this sync is about that clip (the same commit can still see the
+    // clip before it): on the History it starts, or on the one it already is.
+    const pending = pendingHandle.current
+    const handle = pending && editSource === pending.file ? pending.handle : undefined
+    if (pending && editSource === pending.file) pendingHandle.current = undefined
+    if (action.kind === 'start') store.start(action.file, handle ?? undefined)
+    else if (action.kind === 'clear') store.clear()
+    else if (action.kind === 'goto') store.goTo(action.id)
+    else if (action.kind === 'follow') {
+      setParams((p) => ({
+        ...p, editSource: action.file, editSourceWidth: undefined, editSourceHeight: undefined, editSourceFrames: undefined,
+        editSourceHasAudio: undefined, editSourceFps: undefined,
+        // A first frame belongs to the clip it was cut from.
+        editFirstFrame: undefined,
+      }))
+    }
+    if (action.kind !== 'start' && handle !== undefined) store.setVideoEditing(handle ?? undefined)
+    syncSeen.current = syncSeenAfter(editHistory, action, editSource)
+  }, [page, restored, historyHydrated, editHistory, editSource])
+
+  /** Edit Video's Generate: versions of an H3 task, or one tool job, each stamped for the History. */
+  const handleEditGenerate = useCallback(async (more?: { seed: number; versions: number }) => {
+    // "Try N more" from Pick a version: the same edit again, on the seeds after the group's last.
+    const p = more ? { ...renderParams, seed: more.seed, versions: more.versions } : renderParams
+    const blocked = editVideoBlockReason(p, task, { clipError, cutFrames, mark, vramGb, install: { editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady } })
+    if (blocked) {
+      toast.error(blocked)
+      return
+    }
+    const source = p.editSource!
+    if (task.tool === 'swap-face') {
+      // The streamed file swap: the panel's faces and settings go straight into one job; its result becomes the next step.
+      setIsGenerating(true)
+      try {
+        const caps = await swapCapabilities(VIDEO_SWAP_FILE_NODE)
+        if (!caps.available) {
+          toast.error("The face-swap node isn't loaded. Check ComfyUI's startup log for a RaccoonSwapNodes import error, then restart it.")
+          return
+        }
+        const ref = editSourceRef(source)
+        const clip = { file: ref.subfolder ? `${ref.subfolder}/${ref.filename}` : ref.filename, location: ref.type }
+        const seed = p.seed < 0 ? Math.floor(Math.random() * 9999999999999) : p.seed
+        const [job] = editVideoJobs(p, task, seed, uuidv4())
+        // A swap model deleted since the panel listed it is never named in the graph; the job records what really ran.
+        const tune = job.editSwapTune
+        const jobParams: VideoGenerationParams = tune?.swapModel && !caps.swapModels.includes(tune.swapModel)
+          ? { ...job, editSwapTune: { ...tune, swapModel: undefined } }
+          : job
+        const prompt = buildEditVideoSwapPrompt(clip, jobParams, jobParams.editSwapTune?.occlusion === false ? undefined : caps.occluders[0], sharpenModel(caps.restorers), editSwapModel(caps.swapModels))
+        const prompt_id = await submitPrompt({ prompt, client_id: clientId, extra_data: { preview_method: 'auto', ...filmExtra(filmTag.current, null) } })
+        addJob(prompt_id, 'video-face-swap', 'Swap face', videoStepLabel(jobParams), jobParams, 'video')
+        toast.success('Queued: Swap face')
+      } catch (e) {
+        toast.error(`Generation failed: ${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setIsGenerating(false)
+      }
+      return
+    }
+    if (task.tool === 'cut') {
+      setCutting(true)
+      try {
+        const res = await fetch('/api/video/cut', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...editSourceRef(source), startSec: cutRange!.startSec, frames: cutFrames }),
+        })
+        const data = (await res.json()) as { filename?: string; subfolder?: string; error?: string }
+        if (!res.ok || !data.filename) throw new Error(data.error ?? `Cut failed (${res.status})`)
+        const end = cutRange!.startSec + cutFrames! / 24
+        useEditVideoHistory.getState().continueWith(
+          `${data.subfolder ? `${data.subfolder}/` : ''}${data.filename} [output]`,
+          `Cut ${cutRange!.startSec.toFixed(1)}–${end.toFixed(1)} s`, source, undefined, cutRange!.startSec,
+        )
+        // The part is the clip to edit now; Cut has done its work.
+        setParams((q) => ({ ...q, editVideoTask: 'change', editKind: 'vfx' }))
+        toast.success('Cut. The part is the clip to edit now.')
+      } catch (e) {
+        toast.error(`Cut failed: ${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setCutting(false)
+      }
+      return
+    }
+    setIsGenerating(true)
+    try {
+      if (!task.tool) {
+        // Free the writer's VRAM before an H3 render, as Generate Video does. Best-effort.
+        try {
+          toast('Freeing VRAM…')
+          await unloadWriter()
+        } catch { /* best-effort unload */ }
+      }
+      const seed = p.seed < 0 ? Math.floor(Math.random() * 9999999999999) : p.seed
+      const ref = editSourceRef(source)
+      const clip = { file: ref.subfolder ? `${ref.subfolder}/${ref.filename}` : ref.filename, location: ref.type }
+      const jobs = editVideoJobs(p, task, seed, uuidv4())
+      // A marked render: every version carries the same mark and follow; a whole-clip one carries none.
+      const marks = useEditVideoMarks.getState()
+      const markFields = !task.tool && task.where !== 'whole' && p.editWhere === 'area' && marks.track
+        ? markJobFields(marks.keys, marks.track, marks.follow, marks.grow, marks.soft)
+        : { editWhere: 'whole' as const, editTrack: undefined, editKeys: undefined, editMarkFollow: undefined, editGrow: undefined, editSoft: undefined }
+      for (const job of jobs) {
+        // A machine fact, never taken from a reused job: which PRISM file this computer renders.
+        const jobParams: VideoGenerationParams = { ...job, ...markFields, prismCompact }
+        const prompt = task.tool === 'upscale' ? buildVideoFinishPrompt(clip, { upscale: true }, `${EDIT_VIDEO_TOOL_PREFIX}Upscale_`)
+          : task.tool === 'smoother' ? buildVideoFinishPrompt(clip, { rife: true }, `${EDIT_VIDEO_TOOL_PREFIX}Smoother_`)
+          : workflow.buildPrompt(jobParams)
+        const prompt_id = await submitPrompt({ prompt, client_id: clientId, extra_data: { preview_method: 'auto', ...filmExtra(filmTag.current, null) } })
+        addJob(prompt_id, task.tool ? 'video-finish' : workflow.id, task.tool ? task.label : workflow.name, videoStepLabel(jobParams), jobParams, 'video')
+      }
+      toast.success(task.tool ? `Queued: ${task.label}` : jobs.length > 1 ? `Queued ${jobs.length} versions. Pick one when they land.` : 'Queued. An edit takes a few minutes.')
+    } catch (e) {
+      toast.error(`Generation failed: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setIsGenerating(false)
+    }
+  }, [renderParams, task, clipError, cutFrames, cutRange, mark, editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady, workflow, clientId, addJob, prismCompact, vramGb])
+
+  // Pick a version's "Try N more" asks through the History store; the form queues it and says when it is done.
+  const tryMore = useEditVideoHistory((st) => st.tryMore)
+  const tryMoreSent = useRef(tryMore)
+  useEffect(() => {
+    if (page !== 'edit' || !tryMore || tryMore === tryMoreSent.current) return
+    tryMoreSent.current = tryMore
+    void handleEditGenerate(tryMore).finally(() => useEditVideoHistory.getState().tryMoreDone())
+  }, [page, tryMore, handleEditGenerate])
 
   const handleGenerate = useCallback(async () => {
     // Simple renders with defaults (spec §4); the stored form keeps its values.
-    const p: VideoGenerationParams = simple ? { ...params, ...simpleVideoValues(params, { motionReady, realismReady }) } : params
+    if (page === 'edit') return handleEditGenerate()
+    const p: VideoGenerationParams = renderParams
     if (!editHasInstruction(p)) {
       toast.error('Write a prompt first')
       return
@@ -724,8 +1040,13 @@ function useVideoFormState() {
         if (helperSave && workflow.id === 'minimax-h3') saveInto(prompt, helperSave.folder, helperSave.name)
         // preview_method:'auto' tells ComfyUI to emit live latent (noise) preview
         // frames during sampling — same as the image tab.
-        const prompt_id = await submitPrompt({ prompt, client_id: clientId, extra_data: { preview_method: 'auto' } })
+        const prompt_id = await submitPrompt({
+          prompt, client_id: clientId,
+          extra_data: { preview_method: 'auto', ...filmExtra(filmTag.current, filmTag.current ? estimateSeconds(workflow.id, jobParams, 1, useQueueStore.getState().jobs) : null) },
+        })
         addJob(prompt_id, workflow.id, workflow.name, p.prompt, jobParams, 'video')
+        // Film Studio's render card renders with the settings of the last render made here for a film (lib/film/batch.ts).
+        if (i === 0 && filmTag.current && workflow.id === 'minimax-h3') saveFilmSettings(jobParams, secondsPerUnit(workflow.id, useQueueStore.getState().jobs))
       }
       toast.success(
         huntCount > 0
@@ -737,26 +1058,30 @@ function useVideoFormState() {
     } finally {
       setIsGenerating(false)
     }
-  }, [params, simple, motionReady, realismReady, workflow, clientId, addJob, huntCount, helperSave, editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady, prismCompact])
+  }, [page, handleEditGenerate, renderParams, simple, workflow, clientId, addJob, huntCount, helperSave, editReady, erosReady, ref2vReady, hybridReady, sparserefReady, prismReady, prismCompact])
 
   // Cancel the in-flight render, or the whole candidate batch during a seed hunt.
   const handleCancel = useCallback(async () => {
     const active = useQueueStore
       .getState()
-      .jobs.filter((j) => j.kind === 'video' && (j.status === 'pending' || j.status === 'running'))
-    if (active.length === 0) return
+      .jobs
+    const mine = pageJobs(active, page).filter((j) => j.status === 'pending' || j.status === 'running')
+    if (mine.length === 0) return
     try {
-      await cancelVideoJobs(active)
+      await cancelVideoJobs(mine)
       toast('Render cancelled')
     } catch (e) {
       toast.error(`Cancel failed: ${e instanceof Error ? e.message : String(e)}`)
     }
-  }, [])
+  }, [page])
 
   return {
+    page,
+    task, pickTask, setEditReady, vramGb, clipError, setClipError, cutRange, setCutRange, cutFrames, cutting,
     workflow, params, set, setParams,
     settings, onSettingChange, applySettings, options,
-    faceIdReady, motionReady, turboReady, ref2vReady, erosReady, hybridReady, sparserefReady, prismReady, realismReady, editReady,
+    faceIdReady, motionReady, turboReady, ref2vReady, erosReady, hybridReady, sparserefReady, prismReady, realismReady, matteReady, editReady,
+    refMods, refModUsable,
     videoMissing, h3BaseReady, onDisk, simple, renderParams,
     editBlock, seedPreview, setSeedPreview,
     setImageB64, setEndImageB64,
@@ -770,8 +1095,8 @@ export type VideoFormApi = ReturnType<typeof useVideoFormState>
 
 const VideoFormContext = createContext<VideoFormApi | null>(null)
 
-export function VideoFormProvider({ children }: { children: React.ReactNode }) {
-  const api = useVideoFormState()
+export function VideoFormProvider({ page = 'video', children }: { page?: VideoPage; children: React.ReactNode }) {
+  const api = useVideoFormState(page)
   return <VideoFormContext.Provider value={api}>{children}</VideoFormContext.Provider>
 }
 

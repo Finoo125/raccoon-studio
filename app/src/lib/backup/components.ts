@@ -18,6 +18,10 @@ export interface BackupPaths {
   sidecarDir: string
   /** Movie Maker / Director projects (app/projects/movies). */
   movieProjectsDir: string
+  /** Photo Editing's projects (app/projects/photos), when this install has the resolver for them. */
+  photoProjectsDir?: string
+  /** ComfyUI's input folder: Generate Audio keeps each voice's sound in its `voices/`. */
+  inputDir?: string
   /** App data dir (settings, presets, wildcards, queue history). */
   dataDir: string
 }
@@ -49,6 +53,18 @@ function oneDeep(id: string, label: string, dir: string): BackupSource {
   }
 }
 
+/** A component whose member is `<parent>/<dir>` (`projects/movies`, `projects/photos`). */
+function twoDeep(id: string, label: string, dir: string): BackupSource {
+  return {
+    id, label,
+    sourceDir: dir,
+    cwd: path.dirname(path.dirname(dir)),
+    member: `${path.basename(path.dirname(dir))}/${path.basename(dir)}`,
+    strip: 2,
+    destDir: dir,
+  }
+}
+
 export function planComponents(paths: BackupPaths, opts: { includeModels: boolean }): BackupSource[] {
   const sources: BackupSource[] = [
     oneDeep('gallery-images', 'Gallery images', path.join(paths.outputDir, 'images')),
@@ -57,20 +73,17 @@ export function planComponents(paths: BackupPaths, opts: { includeModels: boolea
     oneDeep('gallery-sidecars', 'Favorites & tags', paths.sidecarDir),
     // Movie projects deliberately use a two-segment member (`projects/movies`) so
     // they never collide with the gallery `movies` member above.
-    {
-      id: 'movie-projects', label: 'Movie projects',
-      sourceDir: paths.movieProjectsDir,
-      cwd: path.dirname(path.dirname(paths.movieProjectsDir)),
-      member: `${path.basename(path.dirname(paths.movieProjectsDir))}/${path.basename(paths.movieProjectsDir)}`,
-      strip: 2,
-      destDir: paths.movieProjectsDir,
-    },
+    twoDeep('movie-projects', 'Movie projects', paths.movieProjectsDir),
+    ...(paths.photoProjectsDir ? [twoDeep('photo-projects', 'Photo projects', paths.photoProjectsDir)] : []),
     // The whole app data dir in one member: settings, the Generate form's prompt
     // presets and wildcard lists, and queue history. Named for what is actually
     // in it — "App settings" read as if the prompt library was not covered, which
     // is the sort of doubt that makes someone skip a backup.
     oneDeep('app-data', 'Settings, prompt presets & wildcards', paths.dataDir),
   ]
+
+  // The voices' sound files. Their records and portraits are in the app data; without these a restored voice cannot speak.
+  if (paths.inputDir) sources.push(oneDeep('voices', 'Voices', path.join(paths.inputDir, 'voices')))
 
   // ReActor's saved face models. A few KB each, so they always travel with a
   // backup rather than riding on the tens-of-GB models component. Listed even
@@ -79,6 +92,8 @@ export function planComponents(paths: BackupPaths, opts: { includeModels: boolea
   // built without models unrestorable).
   if (paths.modelsDir) {
     sources.push(oneDeep('face-models', 'Face models', path.join(paths.modelsDir, 'reactor', 'faces')))
+    // Saved RefMods (Tools → Create RefMod) and the photos each was made from: a few MB each, same reasoning.
+    sources.push(oneDeep('refmods', 'RefMods', path.join(paths.modelsDir, 'raccoon_refmods')))
   }
 
   if (opts.includeModels) {

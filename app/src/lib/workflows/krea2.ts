@@ -5,13 +5,13 @@ import { appendFaceDetailer } from './face-detailer'
 import { selectedLoras, prependLoraChain, type SelectedLora } from './lora-chain'
 import { appendFaceSwap } from './face-swap'
 import { appendFilmGrain } from './film-grain'
-import { appendHiresFix } from './hires-fix'
+import { appendHiresFix, NATIVE_2MP_RATIOS } from './hires-fix'
 import { appendImg2Img } from './img2img'
 
 /**
  * Krea2 — one template, two variants.
  *
- * Turbo is the 8-step distilled checkpoint; RAW is the 52-step base. They share
+ * Turbo is the 8-step distilled checkpoint; RAW is the 28-step base. They share
  * a text encoder, a VAE and a graph, and differ only in which UNET is loaded,
  * how many steps at what CFG, and whether a negative prompt means anything (it
  * does not at cfg 1 — there is no unconditional pass to steer away from).
@@ -30,22 +30,6 @@ import { appendImg2Img } from './img2img'
 /** The TextFusion refusal-reduction LoRA, applied at a fixed strength of 1. */
 export const KREA2_REFUSAL_LORA = 'Krea2_TextFusion_Refusal_Reduction.safetensors'
 
-/**
- * Kroma — the heavyweight alternative to the refusal patch. A full Krea2
- * fine-tune shipped as a LoRA: 264 adapters plus 159 norm/modulation `.diff`
- * deltas, all `diffusion_model.*`, so it is model-only like the other two
- * built-ins and ComfyUI's own loader handles both key forms (`.lora_B` →
- * weight_adapter/lora.py's mochi form, `.diff` → lora.py's diff patch). No
- * custom node.
- *
- * Mutually exclusive with the refusal patch in the form: both rewrite the same
- * text-fusion tower, and stacking a 27 MB corrective patch on top of a 1.9 GB
- * retrain of the same layers is fighting, not adding.
- */
-export const KREA2_KROMA_LORA = 'kroma-v0.1.safetensors'
-
-/** Upstream's recommended starting strength. 0.7–0.9 is the subtler take. */
-export const KREA2_KROMA_DEFAULT = 1
 
 /**
  * Sampler for the LOW-DENOISE refinement passes (hires-fix and face detailer).
@@ -156,6 +140,19 @@ interface Krea2Variant {
    * sampler actually runs an unconditional pass to steer away from.
    */
   negativePrompt: boolean
+  /**
+   * Render the 2 MP ladder natively, HiRes off by default. Turbo, measured 2026-12-04 (sampling-ab, krea2turbo):
+   * 8 s against 14 s for 1 MP + HiRes, sharper, and HiRes had blown freckles up into large dark spots.
+   */
+  native2mp?: boolean
+  /**
+   * Krea's own resolution-dependent shift instead of the 1.15 ComfyUI fixes for the family
+   * (`supported_models.py`). Krea's `sampling.py` moves μ from 0.5 at 256 tokens to 1.15 at 6400; ModelSamplingFlux
+   * draws its line from 256 to 4096 tokens, so the same slope needs max_shift 0.5 + 0.65·3840/6144 = 0.90625.
+   * Only Turbo was distilled at the pinned 1.15. Main pass only, as measured (2026-12-04, krea2raw: with CFG 4.5 and
+   * 28 steps the same look as 1.15 / CFG 4 / 52 steps, ~45% faster).
+   */
+  resolutionShift?: boolean
 }
 
 function krea2Workflow(v: Krea2Variant): WorkflowDefinition {
@@ -177,12 +174,12 @@ function krea2Workflow(v: Krea2Variant): WorkflowDefinition {
     supportsControlNet: false,
     supportsIpAdapter: false,
     ariaModelKind: 'unet',
-    aspectRatios: KREA2_RATIOS,
+    aspectRatios: v.native2mp ? NATIVE_2MP_RATIOS : KREA2_RATIOS,
     defaultParams: {
-      width: 832,
-      height: 1216,
+      width: v.native2mp ? NATIVE_2MP_RATIOS[0].width : 832,
+      height: v.native2mp ? NATIVE_2MP_RATIOS[0].height : 1216,
       seed: -1,
-      upscale: true,
+      upscale: !v.native2mp,
       // The variant's native sampler budget. Only read when Expert Mode is on
       // (see expert-sampler.ts); it lives here so the Expert panel opens showing
       // what this model actually runs, and so switching model resets it. Sampler
@@ -249,10 +246,6 @@ function krea2Workflow(v: Krea2Variant): WorkflowDefinition {
       if (params.krea2RefusalLora) {
         builtins.push({ name: params.krea2RefusalLora, strength: 1 })
       }
-      const kromaStrength = params.krea2KromaStrength ?? KREA2_KROMA_DEFAULT
-      if (params.krea2KromaLora && kromaStrength > 0) {
-        builtins.push({ name: params.krea2KromaLora, strength: kromaStrength })
-      }
       const projectorStrength = params.krea2ProjectorStrength ?? KREA2_PROJECTOR_DEFAULT
       if (params.krea2ProjectorLora && projectorStrength > 0) {
         builtins.push({ name: params.krea2ProjectorLora, strength: projectorStrength })
@@ -280,6 +273,15 @@ function krea2Workflow(v: Krea2Variant): WorkflowDefinition {
       wf['k:loras'].inputs.model = loraSrc.model
       wf['k:loras'].inputs.clip = loraSrc.clip
 
+      // ponytail: a base image's own size is unknown here, so its shift comes from the form's canvas.
+      if (v.resolutionShift) {
+        wf['k:shift'] = {
+          class_type: 'ModelSamplingFlux',
+          inputs: { model: wf['k:sampler'].inputs.model, max_shift: 0.90625, base_shift: 0.5, width: params.width, height: params.height },
+        }
+        wf['k:sampler'].inputs.model = ['k:shift', 0]
+      }
+
       // Base-image modes (img2img/inpaint/outpaint): rewire the sampler's latent
       // from the empty latent to a VAE-encoded source. No-op for txt2img.
       // Returns the image ref downstream passes read — the outpaint seam-removal
@@ -290,6 +292,12 @@ function krea2Workflow(v: Krea2Variant): WorkflowDefinition {
         decoded: ['k:decode', 0],
       })
       wf['k:save'].inputs.images = decoded
+      // A low-denoise img2img is a refinement, not a drawing: er_sde's fresh noise has nowhere to go but into invented
+      // texture (KREA2_REFINE_SAMPLER's note; Film Studio's realism A/B, 2026-12-14, measured a crackle at 0.2-0.3).
+      // Expert Mode's sampler is applied after buildPrompt and still wins.
+      if (params.baseImage && (params.editMode ?? 'img2img') === 'img2img' && (params.denoise ?? 1) <= 0.4) {
+        wf['k:sampler'].inputs.sampler_name = KREA2_REFINE_SAMPLER
+      }
 
       // Face swap runs LAST — after hires-fix and detailer — because a latent
       // resample or face redraw re-diffuses the face from the scene prompt and
@@ -306,7 +314,7 @@ function krea2Workflow(v: Krea2Variant): WorkflowDefinition {
       //
       // `steps` here is the full step count, not a fraction of one:
       // `comfy/samplers.py:1420` computes `int(steps/denoise)` sigmas and keeps
-      // the last `steps + 1`, so denoise 0.15 runs all 8 (RAW: all 52) steps
+      // the last `steps + 1`, so denoise 0.15 runs all 8 (RAW: all 28) steps
       // over the tail 15% of the schedule. That is precisely why a stochastic
       // sampler was so destructive here — 8 full noise injections, not a nudge.
       if (params.upscale !== false) {
@@ -403,19 +411,22 @@ function krea2Workflow(v: Krea2Variant): WorkflowDefinition {
 export const krea2TurboWorkflow = krea2Workflow({
   id: 'krea2-turbo',
   name: 'Krea2 Turbo',
-  description: 'Fast 8-step Krea2 with optional 1.5× upscale and face swap',
+  description: 'Fast 8-step Krea2, rendered natively at ~2 MP, with face swap',
   unet: 'krea2_turbo_fp8_scaled.safetensors',
   steps: 8,
   cfg: 1,
   negativePrompt: false,
+  native2mp: true,
 })
 
+/** CFG 4.5 = Krea's own 3.5: their guidance is cond + g·(cond − uncond), ComfyUI's uncond + g·(cond − uncond). */
 export const krea2RawWorkflow = krea2Workflow({
   id: 'krea2-raw',
   name: 'Krea2 RAW',
-  description: 'Full 52-step Krea2 base model — slower, highest fidelity',
+  description: '28-step Krea2 base model — slower, highest fidelity',
   unet: 'krea2_raw_fp8_scaled.safetensors',
-  steps: 52,
-  cfg: 4,
+  steps: 28,
+  cfg: 4.5,
   negativePrompt: true,
+  resolutionShift: true,
 })

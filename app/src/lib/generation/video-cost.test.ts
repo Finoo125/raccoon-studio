@@ -137,6 +137,11 @@ describe('renderUnits — H3 edit', () => {
     // Seamless re-renders 39 frames per extra part, so it costs more than Fast.
     expect(renderUnits('minimax-h3', p)).toBeGreaterThan(renderUnits('minimax-h3', { ...p, editJoin: 'fast' }))
   })
+  // Part 3 (spec 2026-11-30): New sound samples only the sound, its picture pinned: one plain pass, no anchored guide.
+  it('costs New sound as one plain pass of its frames', () => {
+    const t2v = renderUnits('minimax-h3', { ...edit(124), mode: 't2v' })
+    expect(renderUnits('minimax-h3', edit(124, { editVideoTask: 'new-sound' }))).toBeCloseTo(t2v, 6)
+  })
   it('costs a loose edit at 1.25x its frames instead of 2x', () => {
     const exact = edit(124)
     expect(renderUnits('minimax-h3', { ...exact, editFollow: 'loose' }) / renderUnits('minimax-h3', exact)).toBeCloseTo(1.25 / 2, 6)

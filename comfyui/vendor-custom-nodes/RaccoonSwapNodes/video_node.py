@@ -9,6 +9,7 @@ front of it.
 """
 import os
 import re
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -18,10 +19,11 @@ import comfy.utils
 import folder_paths
 
 if __package__:
-    from . import swap_math, swapper
+    from . import enhancer, swap_math, swapper
     from .node import (_analyser, _from_bgr, _resolve_model, _source_face,
                        _swap_face, _swap_model_files, _to_bgr)
 else:  # direct execution outside the package (tests)
+    import enhancer
     import swap_math
     import swapper
     from node import (_analyser, _from_bgr, _resolve_model, _source_face,
@@ -61,14 +63,13 @@ GATE_YAW = 37.0
 def occluder_files(names=None):
     """`off` plus whatever occluders are installed. `names` is injectable for tests."""
     if names is None:
-        d = os.path.join(folder_paths.models_dir, _OCCLUDER_DIR)
-        names = sorted(f for f in os.listdir(d) if f.endswith('.onnx')) if os.path.isdir(d) else []
+        names = enhancer.model_files(_OCCLUDER_DIR)
     return [OCCLUSION_OFF] + list(names)
 
 
 def _occluder_path(filename):
-    p = os.path.join(folder_paths.models_dir, _OCCLUDER_DIR, filename)
-    if not os.path.exists(p):
+    p = enhancer.find_model(_OCCLUDER_DIR, filename)
+    if p is None:
         raise FileNotFoundError(
             f'occlusion is set to {filename}, which is not in models/{_OCCLUDER_DIR}/ — '
             'download it from the Models page, or set occlusion to off')
@@ -170,6 +171,128 @@ def safe_stem(name):
     return stem or 'raccoon_ref'
 
 
+_warned_no_yaw = False
+
+
+def _turned(frame, face, gate_yaw):
+    """Head turned past `gate_yaw`. Without 1k3d68 on disk the gate still
+    runs on the detector score alone — said once, not per frame."""
+    global _warned_no_yaw
+    points = _analyser().landmarks3d(frame, face.bbox)
+    if points is None:
+        if not _warned_no_yaw:
+            print('[RaccoonSwapNodes] buffalo_l has no 1k3d68.onnx: the gate skips the head-turn check')
+            _warned_no_yaw = True
+        return False
+    return abs(swap_math.head_yaw(points)) > gate_yaw
+
+
+def track_frames(frames, characters, match_threshold, min_score, smooth, gate,
+                 gate_score, gate_yaw, on_frame=None):
+    """Pass 1: find and track each character's face through `frames`.
+
+    Returns `(plan, reasons)`. `plan[i]` is `[(character, face embedding,
+    smoothed kps)]`; `reasons` is an object array (frames, characters) of
+    None | 'covered' | 'turned' | 'absent', all None when `gate` is off.
+    The turn check is skipped at `gate_yaw >= 90` (a yaw never gets past it).
+    """
+    plan = []
+    reason_rows = []
+    smoothed = {}
+    # Each character's embedding from the previous frame — see `assign_faces`
+    # for why a static reference alone leaves half a clip unswapped.
+    tracked = {}
+    ref_embeddings = [c['ref_embedding'] for c in characters]
+    for frame in frames:
+        reasons = [None] * len(characters)
+        # Every target face needs its embedding: that is what the character
+        # matching runs on, so there is no detection-only fast path here the
+        # way the image node has one.
+        faces = _analyser().get(frame, with_embedding=True, min_score=min_score)
+        matched = assign_faces(faces, ref_embeddings, match_threshold, tracked)
+        # Anchor on the PRE-swap embeddings: after the swap the face is the
+        # replacement identity, and tracking that would compare the next
+        # frame's generated face against the wrong person entirely.
+        for fi, ci in matched:
+            tracked[ci] = faces[fi].embedding
+        # A character absent this frame loses its anchor, so a later
+        # re-appearance has to earn the match against the user's reference
+        # rather than against a stale hop from before it left.
+        for ci in [c for c in tracked if c not in {m[1] for m in matched}]:
+            del tracked[ci]
+        row = []
+        for fi, ci in matched:
+            face = faces[fi]
+            kps = swap_math.smooth_kps(smoothed.get(ci),
+                                       np.asarray(face.kps, dtype=np.float32), smooth)
+            smoothed[ci] = kps
+            row.append((ci, face.embedding, kps))
+            if gate:
+                if gate_yaw < 90 and _turned(frame, face, gate_yaw):
+                    reasons[ci] = 'turned'
+                elif face.det_score < gate_score:
+                    reasons[ci] = 'covered'
+        if gate:
+            # Absent counts as risky too, so the swap fades in after a
+            # character appears instead of popping on with them.
+            for ci in set(range(len(characters))) - {m[1] for m in matched}:
+                reasons[ci] = 'absent'
+        plan.append(row)
+        reason_rows.append(reasons)
+        if on_frame:
+            on_frame()
+    out = np.empty((len(plan), len(characters)), dtype=object)
+    for i, reasons in enumerate(reason_rows):
+        out[i, :] = reasons
+    return plan, out
+
+
+NO_MATCH = ('RaccoonVideoFaceSwap: no reference matched any face in the clip — '
+            'pick the reference faces from a frame of THIS video, or lower match_threshold')
+
+
+def coverage_line(total, characters, counts, kept):
+    """`243 frames · slot 1: 231/243 (original kept on 12)`, the report the app shows."""
+    return ' · '.join([f'{total} frames'] +
+                      [f"slot {c['slot']}: {n}/{total}" + (f' (original kept on {k})' if k else '')
+                       for c, n, k in zip(characters, counts, kept)])
+
+
+class SwapContext(NamedTuple):
+    session: object
+    cfg: dict
+    boost: int
+    mask: object
+    occluder: object
+    identity: float
+    # (GPEN session, strength) for the file node's "Sharper face"; None = no restore.
+    restorer: object = None
+
+
+def swap_frame(frame, row, weights_row, characters, ctx, counts, kept):
+    """Pass 2 for one frame: swap each planned face, blended by its gate weight.
+    Updates `counts` (swapped) and `kept` (original kept) in place."""
+    for ci, face_embedding, kps in row:
+        w = float(weights_row[ci])
+        if w <= 0:
+            kept[ci] += 1
+            continue
+        emb = swapper.balance_embedding(characters[ci]['embedding'], ctx.cfg['kind'],
+                                        face_embedding, ctx.identity)
+        swapped = _swap_face(frame, kps, ctx.session, ctx.cfg, ctx.boost, emb, ctx.mask, ctx.occluder,
+                             with_mask=ctx.restorer is not None)
+        if swapped is None:  # degenerate landmarks — leave this face alone
+            continue
+        if ctx.restorer is not None:  # before the gate blend, so a fading swap fades its restore with it
+            swapped = enhancer.enhance_face(swapped[0], kps, *ctx.restorer, swapped[1])
+        # Chain onto the swapped frame, so two characters in one shot do
+        # not each composite over the other's work. Outside the face the
+        # two frames are the same, so a whole-frame blend is the face's.
+        frame = swapped if w >= 1 else cv2.addWeighted(swapped, w, frame, 1 - w, 0)
+        counts[ci] += 1
+    return frame
+
+
 class RaccoonVideoFaceSwap:
     CATEGORY = 'RaccoonStudio'
     FUNCTION = 'execute'
@@ -243,9 +366,6 @@ class RaccoonVideoFaceSwap:
         # misconfigured is knowable here, and a bad slot should not cost the user
         # a multi-second ONNX load first.
         characters = self._characters(slots, model_path, cfg)
-        if not characters:
-            raise ValueError('RaccoonVideoFaceSwap: no character slots are filled — '
-                             'each one needs a reference plus a face model or photo')
         session = swapper.get_session(model_path)
 
         total = int(image.shape[0])
@@ -256,11 +376,6 @@ class RaccoonVideoFaceSwap:
         # so chunking costs a couple of frames of smoothing at each seam.
         out = torch.empty_like(image)
         counts = [0] * len(characters)
-        smoothed = {}
-        # Each character's embedding from the previous frame — see `assign_faces`
-        # for why a static reference alone leaves half a clip unswapped.
-        tracked = {}
-        ref_embeddings = [c['ref_embedding'] for c in characters]
         # Per-frame progress. Without it the app's queue bar sits at zero for the
         # whole job, because this is ONE ComfyUI node and ComfyUI reports
         # progress per node — a several-minute swap of a long clip is then
@@ -268,64 +383,18 @@ class RaccoonVideoFaceSwap:
         # Two passes over the frames: find and track the faces first, swap
         # second, because the gate's fade has to see a risky frame coming.
         pbar = comfy.utils.ProgressBar(2 * total)
-        plan = []  # per frame: [(character, face embedding, smoothed kps)]
-        risky = np.zeros((total, len(characters)), dtype=bool)
+        plan, reasons = track_frames(
+            (_to_bgr(image, i) for i in range(total)), characters, match_threshold,
+            min_score, smooth, gate, GATE_SCORE, GATE_YAW, on_frame=lambda: pbar.update(1))
 
-        for i in range(total):
-            frame = _to_bgr(image, i)
-            # Every target face needs its embedding: that is what the character
-            # matching runs on, so there is no detection-only fast path here the
-            # way the image node has one.
-            faces = _analyser().get(frame, with_embedding=True, min_score=min_score)
-            matched = assign_faces(faces, ref_embeddings, match_threshold, tracked)
-            # Anchor on the PRE-swap embeddings: after the swap the face is the
-            # replacement identity, and tracking that would compare the next
-            # frame's generated face against the wrong person entirely.
-            for fi, ci in matched:
-                tracked[ci] = faces[fi].embedding
-            # A character absent this frame loses its anchor, so a later
-            # re-appearance has to earn the match against the user's reference
-            # rather than against a stale hop from before it left.
-            for ci in [c for c in tracked if c not in {m[1] for m in matched}]:
-                del tracked[ci]
-            row = []
-            for fi, ci in matched:
-                face = faces[fi]
-                kps = swap_math.smooth_kps(smoothed.get(ci),
-                                           np.asarray(face.kps, dtype=np.float32), smooth)
-                smoothed[ci] = kps
-                row.append((ci, face.embedding, kps))
-                if gate:
-                    risky[i, ci] = face.det_score < GATE_SCORE or self._turned(frame, face)
-            if gate:
-                # Absent counts as risky too, so the swap fades in after a
-                # character appears instead of popping on with them.
-                for ci in set(range(len(characters))) - {m[1] for m in matched}:
-                    risky[i, ci] = True
-            plan.append(row)
-            pbar.update(1)
-
+        risky = np.not_equal(reasons, None)
         weights = (np.stack([swap_math.gate_weights(risky[:, c]) for c in range(len(characters))], axis=1)
                    if gate else np.ones((total, len(characters)), dtype=np.float32))
         kept = [0] * len(characters)
+        ctx = SwapContext(session, cfg, boost, mask, occluder, identity)
         for i in range(total):
-            frame = _to_bgr(image, i)
-            for ci, face_embedding, kps in plan[i]:
-                w = float(weights[i, ci])
-                if w <= 0:
-                    kept[ci] += 1
-                    continue
-                emb = swapper.balance_embedding(characters[ci]['embedding'], cfg['kind'],
-                                                face_embedding, identity)
-                swapped = _swap_face(frame, kps, session, cfg, boost, emb, mask, occluder)
-                if swapped is None:  # degenerate landmarks — leave this face alone
-                    continue
-                # Chain onto the swapped frame, so two characters in one shot do
-                # not each composite over the other's work. Outside the face the
-                # two frames are the same, so a whole-frame blend is the face's.
-                frame = swapped if w >= 1 else cv2.addWeighted(swapped, w, frame, 1 - w, 0)
-                counts[ci] += 1
-            out[i] = _from_bgr(frame)
+            out[i] = _from_bgr(swap_frame(_to_bgr(image, i), plan[i], weights[i],
+                                          characters, ctx, counts, kept))
             pbar.update(1)
 
         if any(kept) and not any(counts):
@@ -337,28 +406,10 @@ class RaccoonVideoFaceSwap:
             print(f'[RaccoonSwapNodes] {report}')
             return {'ui': {'text': [report]}, 'result': (image,)}
         if not any(counts):
-            raise ValueError(
-                'RaccoonVideoFaceSwap: no reference matched any face in the clip — '
-                'pick the reference faces from a frame of THIS video, or lower '
-                'match_threshold')
-        report = ' · '.join([f'{total} frames'] +
-                            [f"slot {c['slot']}: {n}/{total}" + (f' (original kept on {k})' if k else '')
-                             for c, n, k in zip(characters, counts, kept)])
+            raise ValueError(NO_MATCH)
+        report = coverage_line(total, characters, counts, kept)
         print(f'[RaccoonSwapNodes] {report}')
         return {'ui': {'text': [report]}, 'result': (out,)}
-
-    _warned_no_yaw = False
-
-    def _turned(self, frame, face):
-        """Head turned past GATE_YAW. Without 1k3d68 on disk the gate still
-        runs on the detector score alone — said once, not per frame."""
-        points = _analyser().landmarks3d(frame, face.bbox)
-        if points is None:
-            if not RaccoonVideoFaceSwap._warned_no_yaw:
-                print('[RaccoonSwapNodes] buffalo_l has no 1k3d68.onnx: the gate skips the head-turn check')
-                RaccoonVideoFaceSwap._warned_no_yaw = True
-            return False
-        return abs(swap_math.head_yaw(points)) > GATE_YAW
 
     def _characters(self, slots, model_path, cfg):
         """Resolve the filled slots into `{slot, ref_embedding, embedding}`.
@@ -391,6 +442,9 @@ class RaccoonVideoFaceSwap:
                 'ref_embedding': ref.embedding,
                 'embedding': swapper.source_embedding(model_path, cfg['kind'], src),
             })
+        if not characters:
+            raise ValueError('RaccoonVideoFaceSwap: no character slots are filled — '
+                             'each one needs a reference plus a face model or photo')
         return characters
 
 

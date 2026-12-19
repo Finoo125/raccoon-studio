@@ -2,8 +2,8 @@
 # Gallery scan cache
 .gallery-cache.json
 
-# Movie builder projects (user data)
-projects/
+# Movie, photo and director projects (user data); anchored, so src/app/api/photo-edit/projects/ is not hidden
+/projects/
 
 # Gallery thumbnails (made on demand by /api/gallery/thumb)
 .gallery-thumbs/

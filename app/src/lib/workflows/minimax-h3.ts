@@ -1,9 +1,12 @@
 import type { ComfyUIPrompt, ComfyUIPromptNode } from '@/types/comfyui'
-import type { VideoWorkflowDefinition, VideoGenerationParams, H3KeyframeSlot } from '@/types/video-workflow'
+import type { VideoWorkflowDefinition, VideoGenerationParams, H3KeyframeSlot, H3Keyframe, H3AudioRole } from '@/types/video-workflow'
 import baseWorkflow from '../../../workflows/MinimaxH3.json'
 import { appendFilmGrain } from './film-grain'
 import { EDIT_JOIN_OVERLAP, planEditChunks, type EditChunk } from './h3-edit-chunks'
+import { h3NewSoundPrompt, h3SoundFrames } from './h3-new-sound'
+import { h3ViggleFollowPrompt, matchColourOn, VIGGLE_LORA, VIGGLE_SIGMAS, viggleClipProblem, viggleFrames, viggleSize } from './h3-follow-frame'
 import { appendVideoFaceSwap } from './video-face-swap'
+import { videoEditTaskById, videoEditTaskOf, videoEditTaskPrompt, type VideoEditTask } from './video-edit-tasks'
 
 type Wf = Record<string, ComfyUIPromptNode>
 const BASE = baseWorkflow as unknown as Wf
@@ -293,6 +296,20 @@ export function h3RefCheckpointReady(
 }
 
 /**
+ * The checkpoint a hand-off into reference mode runs on when it names none (Generate Audio's voice and line):
+ * the form's pick if it can run reference mode, else the first installed one in the form's own order
+ * (PRISM, Hybrid, 10Eros Max, SparseRef15, stock), null with none. Without it a fresh form, on the stock
+ * checkpoint few have, dropped to Text → Video on load and the sound went with it.
+ */
+export function h3RefCheckpointFor(
+  checkpoint: VideoGenerationParams['h3Checkpoint'],
+  ready: Parameters<typeof h3RefCheckpointReady>[1],
+): NonNullable<VideoGenerationParams['h3Checkpoint']> | null {
+  if (checkpoint && h3RefCheckpointReady(checkpoint, ready)) return checkpoint
+  return (['prism', 'hybrid', 'eros', 'sparseref', 'base'] as const).find((c) => h3RefCheckpointReady(c, ready)) ?? null
+}
+
+/**
  * The references the node will actually see, in the order it will see them.
  *
  * Load-bearing, not cosmetic: `execute` iterates the slots it received and skips
@@ -501,6 +518,54 @@ export function h3Keyframes(
   })
 }
 
+/** The video VAE the H3 graph loads (`MinimaxH3.json`); a RefMod is encoded with the same one. */
+export const H3_VIDEO_VAE = 'minimax_h3_video_vae_fp16.safetensors'
+
+/** Whether a picked RefMod reaches the render: Edit's new sound and Viggle follow-frame build their own conditioning. */
+export function h3RefModActive(
+  p: Pick<VideoGenerationParams, 'refMod' | 'mode' | 'editVideoTask' | 'editEngine' | 'editFollow'>,
+): boolean {
+  if (!p.refMod) return false
+  if (p.mode !== 'edit') return true
+  return p.editVideoTask !== 'new-sound' && !(p.editVideoTask === 'follow-frame' && p.editEngine === 'viggle' && p.editFollow !== 'loose')
+}
+
+/**
+ * A RefMod outside reference mode renders through it (spec 2026-12-05): only Ref2VA takes references, and T2V/I2V
+ * graphs ignore them. The start and end pictures become keyframes (the measured Keyframes path); references and
+ * keyframes left from an earlier reference-mode session go, since the user's mode never showed them. A continuation
+ * keeps its tail and takes no keyframes, as in reference mode. Reference mode and Edit come back as they are.
+ */
+export function h3RefModRoute(p: VideoGenerationParams): VideoGenerationParams {
+  if (!h3RefModActive(p) || p.mode === 'ref2v' || p.mode === 'edit') return p
+  const frame = (image?: string, width?: number, height?: number): H3Keyframe | undefined =>
+    image ? { image, width, height } : undefined
+  const start = p.continueFrom ? undefined : frame(p.inputImage, p.inputImageWidth, p.inputImageHeight)
+  const end = p.continueFrom ? undefined : frame(p.endImage, p.endImageWidth, p.endImageHeight)
+  const keyframes = start || end ? { ...(start && { start }), ...(end && { end }) } : undefined
+  return {
+    ...p, mode: 'ref2v', inputImage: undefined, endImage: undefined, keyframes,
+    refImages: undefined, refImageRoles: undefined, refVideos: undefined, refAudios: undefined, refAudioRoles: undefined,
+  }
+}
+
+/** `RaccoonH3RefModApply` after every reference conditioning (an Edit's parts too), rewiring what read it. */
+function appendRefMod(wf: Wf, name: string, freshId: () => string): void {
+  for (const [condId] of Object.entries(wf).filter(([, n]) => n.class_type === 'MiniMaxH3ReferenceToVideo')) {
+    const id = freshId()
+    for (const node of Object.values(wf)) {
+      for (const [k, v] of Object.entries(node.inputs)) {
+        if (Array.isArray(v) && v[0] === condId && v[1] === 0) node.inputs[k] = [id, 0]
+      }
+    }
+    wf[id] = {
+      class_type: 'RaccoonH3RefModApply',
+      _meta: { title: 'RefMod (saved face encode)' },
+      inputs: { conditioning: [condId, 0], refmod: name },
+    }
+  }
+}
+
 /**
  * Edit mode's two LoRAs — Alissonerdx/Minimax-H3-ComfyUI (Apache-2.0). Trained on
  * stock ref2va with the whole source clip anchored by `MiniMaxH3AddGuide`;
@@ -512,6 +577,8 @@ export const H3_EDIT = {
   vfx: { lora: 'minimax_h3_vfx_edit_v1.0_r128.safetensors', trigger: 'vfx_edit:' },
   style: { lora: 'minimax_h3_style_transfer_v1.0_r64.safetensors', trigger: 'style_transfer:' },
   head: { lora: 'minimax_h3_head_swap_v1.0_r32.safetensors', trigger: 'head_swap:' },
+  // Character Swap v1.1 (Alissonerdx, BFS Character Swap licence: no hosted use): Swap person (spec 2026-11-30).
+  person: { lora: 'minimax_h3_character_swap_v1.1_ref2va_fro.safetensors', trigger: 'body_swap:' },
 } as const
 /**
  * "First-frame propagate": the vfx edit LoRA continued on 124-frame clips with an
@@ -529,12 +596,17 @@ export const H3_EDIT_MAX_FRAMES = 362
  * edit cannot invent footage past the clip's end), capped at 362. A clip over
  * 15.5 s returns null — refused, because quietly dropping its back half would
  * deliver a different clip than the one the user picked. Under 5 frames, null.
+ * `window` (a Film API window, `editKeepFrames`): a clip of up to 15.5 s with the carried head's 39 frames before it
+ * and its grid pad after, all of it rendered, in parts of up to 362 each (`planEditChunks`).
  */
-export function h3EditFrames(sourceFrames: number): number | null {
-  if (!Number.isFinite(sourceFrames) || sourceFrames < 5 || sourceFrames > 372) return null
-  const n = Math.min(Math.floor(sourceFrames), H3_EDIT_MAX_FRAMES)
+export function h3EditFrames(sourceFrames: number, window = false): number | null {
+  if (!Number.isFinite(sourceFrames) || sourceFrames < 5 || sourceFrames > (window ? EDIT_WINDOW_MAX_FRAMES : 372)) return null
+  const n = window ? Math.floor(sourceFrames) : Math.min(Math.floor(sourceFrames), H3_EDIT_MAX_FRAMES)
   return n - ((((n - 5) % 17) + 17) % 17)
 }
+
+/** A Film API window's longest source: a 15.5 s clip, the carried head and the pad to H3's grid. */
+export const EDIT_WINDOW_MAX_FRAMES = 372 + H3_CONTEXT_FRAMES + 16
 
 /**
  * The parts an edit renders in (see h3-edit-chunks.ts) — one reader for the
@@ -547,11 +619,22 @@ export function h3EditPlan(
   p: Pick<
     VideoGenerationParams,
     'mode' | 'editSourceFrames' | 'editSourceWidth' | 'editSourceHeight' | 'vramMode' | 'editJoin'
-    | 'editKind' | 'editPictures' | 'editPictureRoles' | 'editFirstFrame' | 'editPictureNotes' | 'editFollow'
+    | 'editKind' | 'editVideoTask' | 'editPictures' | 'editPictureRoles' | 'editFirstFrame' | 'editPictureNotes' | 'editFollow'
+    | 'editEngine' | 'refMod' | 'refModTokens' | 'editKeepFrames'
   >,
 ): EditChunk[] | null {
   if (p.mode !== 'edit' || !p.editSourceWidth || !p.editSourceHeight) return null
-  const total = h3EditFrames(p.editSourceFrames ?? NaN)
+  // New sound renders in one pass (no AddGuide: half an edit's tokens), snapped up so the sound covers the clip.
+  if (p.editVideoTask === 'new-sound') {
+    const frames = h3SoundFrames(p.editSourceFrames ?? NaN)
+    return frames === null ? null : [{ start: 0, frames, overlap: 0 }]
+  }
+  // Viggle renders the clip in one pass of its own node (90–345 frames).
+  if (p.editVideoTask === 'follow-frame' && p.editEngine === 'viggle' && p.editFollow !== 'loose') {
+    const frames = viggleFrames(p.editSourceFrames ?? NaN)
+    return frames === null ? null : [{ start: 0, frames, overlap: 0 }]
+  }
+  const total = h3EditFrames(p.editSourceFrames ?? NaN, !!p.editKeepFrames)
   if (total === null) return null
   const d = h3Dims(p.editSourceWidth / p.editSourceHeight, BUDGET_MP[tierOf(p.vramMode)])
   return planEditChunks(
@@ -560,14 +643,29 @@ export function h3EditPlan(
     // Only part 1 sees the user's first frame; later parts get the previous
     // part's frame, which only a frozen-tail join keeps continuous.
     p.editJoin === 'fast' && !h3EditPictures(p).some((x) => x.firstFrame) ? 'fast' : 'seamless',
-    h3EditPictures(p).length,
+    // A RefMod's tokens ride in every part like Edit's pictures, each of which the planner counts as one frame of cells.
+    h3EditPictures(p).length + (h3RefModActive(p) && p.refModTokens ? Math.ceil(p.refModTokens / ((d.w / 32) * (d.h / 32))) : 0),
     p.editFollow === 'loose' ? 'loose' : 'exact',
   )
 }
 
-/** The edit kind that renders: Loosely is "Change something" only. */
-export function h3EditKind(p: Pick<VideoGenerationParams, 'editKind' | 'editFollow'>): H3EditKind {
-  return p.editFollow === 'loose' ? 'vfx' : (p.editKind ?? 'vfx')
+/**
+ * The task the builder follows: only one the job names, and never under Loosely (Change something only).
+ * A job from before tasks has none and renders from `editKind` and its prompt, exactly as before.
+ */
+function namedTask(p: Pick<VideoGenerationParams, 'editVideoTask' | 'editFollow'>): VideoEditTask | undefined {
+  return p.editFollow === 'loose' || !p.editVideoTask ? undefined : videoEditTaskById(p.editVideoTask)
+}
+
+/**
+ * The edit kind that renders: Loosely is "Change something" only; a task's own LoRA beats a stale `editKind`.
+ * A tool (Cut, Upscale, …) renders no edit at all, so the form's last kind must not speak for it: left on Swap head
+ * it asked every tool for a face picture.
+ */
+export function h3EditKind(p: Pick<VideoGenerationParams, 'editKind' | 'editVideoTask' | 'editFollow'>): H3EditKind {
+  if (p.editFollow === 'loose') return 'vfx'
+  const task = namedTask(p)
+  return task ? task.kind ?? 'vfx' : p.editKind ?? 'vfx'
 }
 
 /**
@@ -678,7 +776,7 @@ export interface EditPicture {
  * `H3_EDIT_PICTURE_MAX`. Reads `editPictures`, never `refImages`.
  */
 export function h3EditPictures(
-  p: Pick<VideoGenerationParams, 'mode' | 'editKind' | 'editPictures' | 'editPictureRoles' | 'editFirstFrame' | 'editPictureNotes' | 'editFollow'>,
+  p: Pick<VideoGenerationParams, 'mode' | 'editKind' | 'editVideoTask' | 'editPictures' | 'editPictureRoles' | 'editFirstFrame' | 'editPictureNotes' | 'editFollow'>,
 ): EditPicture[] {
   if (p.mode !== 'edit') return []
   // By SLOT, never by the index after sorting — the note belongs to its picture.
@@ -686,6 +784,14 @@ export function h3EditPictures(
   const withNote = (pic: EditPicture, slot: number): EditPicture => {
     const note = noteOf(slot)
     return note ? { ...pic, note } : pic
+  }
+  // A task takes its own picture (slot 0, the task's role) or none; pictures left
+  // in the form from Change something never reach it (Edit Image's stale-chip lesson).
+  // Follow an edited frame keeps Change something's pictures block (spec 2026-11-30 part 3).
+  const task = namedTask(p)
+  if (task && task.id !== 'change' && task.id !== 'follow-frame') {
+    const file = p.editPictures?.[0]
+    return task.picture && file ? [withNote({ file, role: task.picture.role }, 0)] : []
   }
   // The head swap LoRA takes exactly one face picture: the Person one, or the first.
   if (h3EditKind(p) === 'head') {
@@ -717,6 +823,8 @@ export function h3EditPrompt(p: VideoGenerationParams): string {
   if (p.editFollow === 'loose') return h3LooseEditPrompt(p.prompt, h3EditPictures(p))
   // A typed face description wins; an empty one falls back to the picture's.
   if (h3EditKind(p) === 'head') return h3HeadSwapPrompt(p.prompt.trim() || h3EditPictures(p)[0]?.note || '')
+  // Swap person: the same rule, the person's head-to-toe description.
+  if (h3EditKind(p) === 'person') return h3PersonSwapPrompt(p.prompt.trim() || h3EditPictures(p)[0]?.note || '')
   const kind = h3EditKind(p)
   const pics = h3EditPictures(p)
   const outfit = pics.findIndex((x) => x.role === 'outfit')
@@ -733,7 +841,21 @@ export function h3EditPrompt(p: VideoGenerationParams): string {
     }
     return out
   })
-  return [`${H3_EDIT[kind].trigger} ${p.prompt.trim()}`, ...sentences].join(' ')
+  const task = namedTask(p)
+  return task
+    ? videoEditTaskPrompt(task, H3_EDIT[kind].trigger, p.prompt.trim(), sentences)
+    : [`${H3_EDIT[kind].trigger} ${p.prompt.trim()}`, ...sentences].join(' ')
+}
+
+/** Alissonerdx's Character Swap v1.1 template (docs/character-swap.md), verbatim; `{details}` is the person, head to toe. */
+const PERSON_SWAP_TEMPLATE = "body_swap: subject_definitions: <Subject 1> is the {details} shown in <Picture 1>, whose identity, face, head, hair or fur, skin, body shape, proportions and clothing define the character in the target video. The guide video provides the scene and the performance: its background, environment, lighting, camera, framing, body pose, hand and arm movement, head rotation, gaze direction, lip movement and facial expression, frame by frame; only the main subject of the guide video is replaced: its face, hair, body and clothing become <Subject 1>.  summary: [video generation + reference] Replace the guide subject with <Subject 1>, keeping the scene, camera and the complete motion and performance of the guide video.  detailed_description: [Shot 1] <Subject 1> takes the exact place of the guide subject and moves with the same timing, body pose, gestures, head motion, gaze, speech and facial expressions, while keeping the complete identity from <Picture 1>: facial structure, hair or fur, skin, body shape and clothing stay stable in every frame. The background, lighting, colors and camera of the guide video are preserved. Prevent identity drift, clothing changes, texture crawling and flicker."
+
+/**
+ * Swap person's prompt (spec 2026-11-30): the template with the description on one line, its full stop dropped — as the
+ * round of 2026-11-29 rendered it (6/6 swapped).
+ */
+export function h3PersonSwapPrompt(details: string): string {
+  return PERSON_SWAP_TEMPLATE.replace('{details}', details.replace(/\s*\n\s*/g, ' ').trim().replace(/\.$/, ''))
 }
 
 /**
@@ -789,6 +911,114 @@ export function h3HeadSwapPrompt(faceDetails: string): string {
   ].join('\n')
 }
 
+/** Edit Video's Mark an area defaults: video renders in 32 px squares, so the mark grows more than Edit Image's (8). */
+export const H3_MARK_GROW_DEFAULT = 16
+export const H3_MARK_SOFT_DEFAULT = 12
+
+/**
+ * Whether an edit renders only its marked area (spec 2026-11-29-edit-video-mark-area-design.md): Marked area, a
+ * followed mask clip, a task that offers it, and Exactly with no edited first frame (both redraw the whole frame;
+ * the form never sends them with a mark, and a job that carries them anyway renders whole).
+ */
+export function h3Marked(p: VideoGenerationParams): boolean {
+  if (p.mode !== 'edit' || p.editWhere !== 'area' || !p.editTrack) return false
+  if (p.editFollow === 'loose' || p.editFirstFrame) return false
+  return videoEditTaskById(videoEditTaskOf(p)).where !== 'whole'
+}
+
+/**
+ * One part's marked region: the followed mask clip loaded like the part's source (same size, same span), grown by
+ * Grow + Soft edge so the whole soft edge lies inside what is regenerated, and `RaccoonH3MaskedRegion` pinning the
+ * source's latent everywhere else. Returns the latent the part's sampler takes.
+ */
+function appendMarkedRegion(
+  wf: Wf,
+  params: VideoGenerationParams,
+  latent: [string, number],
+  sourceLoad: string,
+  freshId: () => string,
+  part: number,
+): [string, number] {
+  const grow = params.editGrow ?? H3_MARK_GROW_DEFAULT
+  const soft = params.editSoft ?? H3_MARK_SOFT_DEFAULT
+  const track = freshId()
+  wf[track] = { class_type: 'VHS_LoadVideo', _meta: { title: `The followed mark, part ${part}` }, inputs: { ...wf[sourceLoad].inputs, video: params.editTrack! } }
+  const mask = freshId()
+  wf[mask] = { class_type: 'ImageToMask', inputs: { image: [track, 0], channel: 'red' } }
+  const grown = freshId()
+  wf[grown] = { class_type: 'GrowMask', inputs: { mask: [mask, 0], expand: grow + soft, tapered_corners: true } }
+  const region = freshId()
+  wf[region] = {
+    class_type: 'RaccoonH3MaskedRegion',
+    _meta: { title: `Regenerate only the mark, part ${part}` },
+    inputs: { latent, vae: wf[DECODE_ID].inputs.vae, images: [sourceLoad, 0], mask: [grown, 0] },
+  }
+  return [region, 0]
+}
+
+/**
+ * The paste-back, once over the whole stitched clip and before the face swap and the finishing switches: the
+ * result goes onto the source frames through the mark grown by Grow and blurred by Soft edge, so outside it the
+ * delivered clip is the source. `total` = the delivered frames (each part minus its overlap).
+ */
+function appendMarkPaste(wf: Wf, params: VideoGenerationParams, sourceLoad: string, total: number, freshId: () => string): void {
+  const full = freshId()
+  wf[full] = { class_type: 'VHS_LoadVideo', _meta: { title: 'The clip to paste onto' }, inputs: { ...wf[sourceLoad].inputs, skip_first_frames: 0, frame_load_cap: total } }
+  const track = freshId()
+  wf[track] = { class_type: 'VHS_LoadVideo', _meta: { title: 'The followed mark, whole clip' }, inputs: { ...wf[full].inputs, video: params.editTrack! } }
+  const mask = freshId()
+  wf[mask] = { class_type: 'ImageToMask', inputs: { image: [track, 0], channel: 'red' } }
+  // Edit Image's softMaskChain values, a few frames at a time: core ImageBlur takes the whole clip onto the GPU.
+  const softEdge = params.editSoft ?? H3_MARK_SOFT_DEFAULT
+  const soft = freshId()
+  wf[soft] = {
+    class_type: 'RaccoonSoftMask',
+    _meta: { title: 'The mark, grown and softened' },
+    inputs: { mask: [mask, 0], grow: params.editGrow ?? H3_MARK_GROW_DEFAULT, blur_radius: Math.min(softEdge, 31), sigma: Math.max(0.1, Math.min(softEdge / 2, 10)) },
+  }
+  const comp = freshId()
+  wf[comp] = {
+    class_type: 'ImageCompositeMasked',
+    _meta: { title: 'Paste the mark onto the clip' },
+    inputs: { destination: [full, 0], source: wf[VIDEO_ID].inputs.images, x: 0, y: 0, resize_source: false, mask: [soft, 0] },
+  }
+  wf[VIDEO_ID].inputs.images = [comp, 0]
+}
+
+/**
+ * Whether a Follow an edited frame job gets the colour match (spec 2026-11-30 part 3): its own task (an old Change
+ * something + first frame job never does), Exactly, the Standard engine and the switch not off.
+ */
+export function h3FollowColour(p: VideoGenerationParams): boolean {
+  return p.mode === 'edit' && p.editFollow !== 'loose' && matchColourOn(p) && !!p.editFirstFrame
+}
+
+/** The changed area's settings, as tuned in `follow_frame_colour.py` (spec, "Measured (Plan 2)"). */
+const FOLLOW_COLOUR = { threshold: 12, grow: 8, soft: 6 }
+
+/**
+ * The colour match over the whole stitched clip, before the face swap and the finishing switches: one Lab transfer
+ * from the edited frame, applied where each rendered frame differs from the same source frame. The source is loaded
+ * whole (`total` = the delivered frames), like the mark's paste-back: part 1's load covers part 1 only.
+ */
+function appendFollowColour(wf: Wf, params: VideoGenerationParams, sourceLoad: string, total: number, freshId: () => string): void {
+  const source = freshId()
+  wf[source] = {
+    class_type: 'VHS_LoadVideo',
+    _meta: { title: 'The clip, every frame, for the colour match' },
+    inputs: { ...wf[sourceLoad].inputs, skip_first_frames: 0, frame_load_cap: total },
+  }
+  const edited = freshId()
+  wf[edited] = { class_type: 'LoadImage', _meta: { title: 'The edited first frame' }, inputs: { image: params.editFirstFrame! } }
+  const match = freshId()
+  wf[match] = {
+    class_type: 'RaccoonFollowFrameColour',
+    _meta: { title: "Match the edited frame's colours" },
+    inputs: { images: wf[VIDEO_ID].inputs.images, source: [source, 0], edited: [edited, 0], ...FOLLOW_COLOUR },
+  }
+  wf[VIDEO_ID].inputs.images = [match, 0]
+}
+
 /**
  * The Person picture an edit swaps the face to after rendering, or null.
  *
@@ -798,9 +1028,11 @@ export function h3HeadSwapPrompt(faceDetails: string): string {
  * Restyle — a style picture is not a person.
  */
 export function h3EditFaceSwap(
-  p: Pick<VideoGenerationParams, 'mode' | 'editKind' | 'editPictures' | 'editPictureRoles' | 'editFirstFrame' | 'editSwapFace' | 'editFaceChecked' | 'editFollow'>,
+  p: Pick<VideoGenerationParams, 'mode' | 'editKind' | 'editVideoTask' | 'editPictures' | 'editPictureRoles' | 'editFirstFrame' | 'editSwapFace' | 'editFaceChecked' | 'editFollow'>,
 ): string | null {
-  if (p.mode !== 'edit' || h3EditKind(p) === 'style' || p.editSwapFace === false) return null
+  // Swap person always swaps its face afterwards (owner, 2026-11-30: face vs the picture 0.30–0.36 → 0.64–0.66 on the
+  // walk clip): a stale "off" from another task does not reach it.
+  if (p.mode !== 'edit' || h3EditKind(p) === 'style' || (p.editSwapFace === false && h3EditKind(p) !== 'person')) return null
   const person = h3EditPictures(p).find((x) => x.role === 'character')
   return person && p.editFaceChecked === person.file ? person.file : null
 }
@@ -836,6 +1068,14 @@ export const H3_REALISM_STRENGTH = 0.7
  */
 export const H3_REALISM_TRIGGER = 'r34l1sm'
 
+/**
+ * alcaitiff's [MMH3] Realism Slider v1 (Civitai 3014078) — the "Matte skin" toggle, on by default once installed.
+ * Measured 2026-12-03 over 3 women (docs/context/h3-video.md "Oily skin, measured"): on top of the realism adapter
+ * it cut face shine 16% at the card's 1.25 and 27% at 2.0, likeness −0.015, no time cost. Model-only, no trigger.
+ */
+export const H3_MATTE_LORA = 'MMH3-RealismSlider-V1.safetensors'
+export const H3_MATTE_STRENGTH = 2.0
+
 /** Where the H3 field block starts; the trigger goes immediately above it. */
 const IMD_FIELD = 'integrated_multimodal_description:'
 
@@ -869,6 +1109,28 @@ const BIND_CLAUSE: Record<string, string> = {
   location: 'The setting is the place from {tag}',
   style: 'The look is that of {tag}',
 }
+/**
+ * Generate Audio's two audio roles, measured 2026-11-30 (spec `2026-11-30-generate-audio-design.md`): a voice
+ * as `reference` (H3's speech 0.93–0.99 like the voice, 0.75–0.91 without), an exact line as `fully_copy` with
+ * its words (lips matched 3/3). `_AUDIO_BIND` / `_AUDIO_ROLE_MARKER` in h3_brain.py say the same (a test compares).
+ */
+export const AUDIO_BIND = {
+  voice: '{tag} is the voice-timbre reference for the speaker (S1).',
+  line: '{tag} is the dialogue of the speaker (S1), reused exactly as it is: <d>[{language}] {words}</d>',
+} as const
+export const AUDIO_MARKER = { voice: 'reference', line: 'fully_copy' } as const
+
+/** Audio roles in `<Audio N>` order: the same compaction as `compactRefs`, which numbers the LoadAudio nodes. */
+export const compactAudioRoles = (
+  files?: (string | undefined)[],
+  roles?: (H3AudioRole | undefined)[],
+): (H3AudioRole | null)[] => (files ?? []).flatMap((f, i) => (f ? [roles?.[i] ?? null] : []))
+
+const audioBinding = (r: H3AudioRole, tag: string): string =>
+  r.kind === 'voice'
+    ? AUDIO_BIND.voice.replace('{tag}', tag)
+    : AUDIO_BIND.line.replace('{tag}', tag).replace('{language}', r.language).replace('{words}', r.words.trim())
+
 /** Each role's MiniMax marker — `REF_IMAGE_ROLES` in h3_brain.py. */
 const ROLE_MARKER: Record<string, string> = {
   character: 'fully_preserved', face: 'attribute_transfer', outfit: 'attribute_transfer',
@@ -880,35 +1142,51 @@ const ROLE_MARKER: Record<string, string> = {
  * have written around it: the declaration line, then one binding sentence per
  * roled picture. Null when there is nothing to add — no roled picture, or a
  * prompt that already cites its references (the writer's output, or a user
- * who tags by hand).
+ * who tags by hand). Generate Audio's sounds are the exception: a person who
+ * tags by hand cannot know H3's word for "reuse this recording", and without it
+ * the exact line was lost (2.2 release test, B-34), so a tagged prompt still
+ * gets every roled sound it does not already declare.
  *
  * Roles used to reach H3 only through the writer. Typed, nothing said which
  * picture was the outfit, and measured 2026-10-11 the outfit picture lost to
  * the character sheet's own clothes on 1 of 3 seeds — 2 of 3 with a face
  * close-up added — where the brief written through the tags held it 6/6.
  *
- * Pictures only: a video or sound's marker depends on what the user wants
- * from it, which only the writer can read out of the brief.
+ * A video has no role: its marker depends on what the user wants from it, which
+ * only the writer can read out of the brief. A sound has one only when Generate
+ * Audio sent it (`refAudioRoles`); unroled sounds are left to the writer.
  */
 export function h3TypedBriefBinding(
-  p: Pick<VideoGenerationParams, 'prompt' | 'refImages' | 'refImageRoles'>,
+  p: Pick<VideoGenerationParams, 'prompt' | 'refImages' | 'refImageRoles' | 'refAudios' | 'refAudioRoles'>,
 ): { declaration: string; binding: string } | null {
-  if (/<(Picture|Video|Audio) \d+>/.test(p.prompt ?? '')) return null
-  const roles = compactRefRoles(p.refImages, p.refImageRoles).map((r) => (r && r in BIND_CLAUSE ? r : null))
-  if (!roles.some(Boolean)) return null
+  const prompt = p.prompt ?? ''
+  const tagged = /<(Picture|Video|Audio) \d+>/.test(prompt)
+  const roles = tagged ? [] : compactRefRoles(p.refImages, p.refImageRoles).map((r) => (r && r in BIND_CLAUSE ? r : null))
+  const audio = compactAudioRoles(p.refAudios, p.refAudioRoles)
+    // "<Audio 1> is fully_copy", the writer's declaration or the user's own.
+    .map((r, i) => (r && new RegExp(`<Audio ${i + 1}> is (fully_copy|reference)\\b`).test(prompt) ? null : r))
+  const pictured = roles.some(Boolean)
+  if (!pictured && !audio.some(Boolean)) return null
   const tag = (i: number) => `<Picture ${i + 1}>`
   const marker = (r: string | null) =>
     r === 'character' && roles.includes('outfit') ? 'partially_preserved' : (r && ROLE_MARKER[r]) ?? 'fully_preserved'
   const char = roles.includes('character') ? tag(roles.indexOf('character')) : 'the character picture'
   const order = Object.keys(BIND_CLAUSE)
-  const binding = roles
-    .flatMap((r, i) => (r ? [{ r, i }] : []))
-    .sort((a, b) => order.indexOf(a.r) - order.indexOf(b.r) || a.i - b.i)
-    .map(({ r, i }) => BIND_CLAUSE[r].replace('{tag}', tag(i)).replace('{char}', char) + '.')
-    .join(' ')
+  // Every attached picture is declared once anything is (unroled ones fully_preserved, as the writer does).
+  const pictures = roles
+  const sounds = audio.flatMap((r, i) => (r ? [{ r, tag: `<Audio ${i + 1}>` }] : []))
+  const binding = [
+    ...pictures
+      .flatMap((r, i) => (r ? [{ r, i }] : []))
+      .sort((a, b) => order.indexOf(a.r) - order.indexOf(b.r) || a.i - b.i)
+      .map(({ r, i }) => BIND_CLAUSE[r].replace('{tag}', tag(i)).replace('{char}', char) + '.'),
+    ...sounds.map(({ r, tag }) => audioBinding(r, tag)),
+  ].join(' ')
   return {
-    declaration: 'For the target video, the attached references are used as follows: ' +
-      roles.map((r, i) => `${tag(i)} is ${marker(r)}.`).join(' '),
+    declaration: 'For the target video, the attached references are used as follows: ' + [
+      ...pictures.map((r, i) => `${tag(i)} is ${marker(r)}.`),
+      ...sounds.map(({ r, tag }) => `${tag} is ${AUDIO_MARKER[r.kind]}.`),
+    ].join(' '),
     binding,
   }
 }
@@ -1094,6 +1372,12 @@ export function h3FrameCount(durationSeconds: number): number {
  * then clamped to the model's canvas. Clamping happens after the snap and
  * re-snaps, so a clamped result is still a legal multiple of 32.
  */
+/** The size an edit renders at (the builder's own rule): the source's aspect in the render budget. */
+export function h3EditSize(p: Pick<VideoGenerationParams, 'editSourceWidth' | 'editSourceHeight' | 'budgetMp' | 'vramMode'>): { w: number; h: number } | null {
+  if (!p.editSourceWidth || !p.editSourceHeight) return null
+  return h3Dims(p.editSourceWidth / p.editSourceHeight, p.budgetMp ?? BUDGET_MP[tierOf(p.vramMode)])
+}
+
 export function h3Dims(aspect: number, budgetMp: number): { w: number; h: number } {
   const snap = (n: number) => Math.max(32, Math.round(n / 32) * 32)
   let h = snap(Math.sqrt((budgetMp * 1024 * 1024) / aspect))
@@ -1221,6 +1505,7 @@ function buildModelChain(
   // file is on disk — same contract as the Turbo tiers, because naming a missing
   // LoRA fails ComfyUI's validation for the whole prompt rather than degrading.
   if (params.realismLora === true) lora(H3_REALISM_LORA, H3_REALISM_STRENGTH)
+  if (params.matteSkin === true) lora(H3_MATTE_LORA, H3_MATTE_STRENGTH)
 
   // A Turbo tier's shift, or the shift a checkpoint profile's card asks for (Eros beta6: 10/3).
   const shift = tier ? H3_TURBO[tier].shift : profileShift
@@ -1409,6 +1694,27 @@ function appendEditChunks(
   const parts: { frames: [string, number]; audio: [string, number]; sound: [string, number] }[] = [
     { frames: [DECODE_ID, 0], audio: [AUDIO_ID, 0], sound: hasSound ? [loadId, 2] : [AUDIO_ID, 0] },
   ]
+  // A Film API window (`editCarry`): the window before it, finished, frozen at part 1's head the way Seamless freezes
+  // one part at the next, so the change runs on across the join. Loaded at this render's size; dropped when stitching.
+  const head = params.editCarry ? H3_CONTEXT_FRAMES : 0
+  if (params.editCarry) {
+    const carry = freshId()
+    wf[carry] = {
+      class_type: 'VHS_LoadVideo',
+      _meta: { title: 'The window before, at 24 fps' },
+      inputs: {
+        video: `${params.editCarry} [output]`, force_rate: H3_FPS, custom_width: wf[COND_ID].inputs.width, custom_height: wf[COND_ID].inputs.height,
+        frame_load_cap: 0, skip_first_frames: 0, select_every_nth: 1,
+      },
+    }
+    const prefix = freshId()
+    wf[prefix] = {
+      class_type: 'RaccoonH3MaskedPrefix',
+      _meta: { title: `Freeze the window before's last ${H3_CONTEXT_FRAMES} frames` },
+      inputs: { latent: wf[sampler].inputs.latent_image, vae, audio_vae: audioVae, video: [carry, 0], audio: [carry, 2], context_frames: H3_CONTEXT_FRAMES },
+    }
+    wf[sampler].inputs.latent_image = [prefix, 0]
+  }
 
   plan.slice(1).forEach((c, i) => {
     const n = i + 2
@@ -1462,6 +1768,8 @@ function appendEditChunks(
       }
       latent = [prefix, 0]
     }
+    // After the frozen head: the region keeps whatever the prefix pinned (the stricter mask wins).
+    if (h3Marked(params)) latent = appendMarkedRegion(wf, params, latent, load, freshId, n)
     const sample = freshId()
     wf[sample] = {
       class_type: 'SamplerCustomAdvanced',
@@ -1489,7 +1797,12 @@ function appendEditChunks(
     return [id, 0]
   }
   let images = parts[0].frames
-  let sound = trim(parts[0].sound, plan[0], 1)
+  if (head) {
+    const cut = freshId()
+    wf[cut] = { class_type: 'ImageFromBatch', _meta: { title: 'Part 1 without the carried head' }, inputs: { image: images, batch_index: head, length: 4096 } }
+    images = [cut, 0]
+  }
+  let sound = trim(parts[0].sound, { ...plan[0], overlap: head }, 1)
   for (let i = 1; i < plan.length; i++) {
     const cut = freshId()
     wf[cut] = {
@@ -1509,8 +1822,151 @@ function appendEditChunks(
     }
     sound = [cat, 0]
   }
+  // A window keeps its source's own length: the grid pad at its end goes.
+  const keep = editKept(params, plan)
+  if (keep !== null) {
+    const cut = freshId()
+    wf[cut] = { class_type: 'ImageFromBatch', _meta: { title: 'Without the pad at the end' }, inputs: { image: images, batch_index: 0, length: keep } }
+    images = [cut, 0]
+    const cutSound = freshId()
+    wf[cutSound] = { class_type: 'TrimAudioDuration', _meta: { title: 'Without the pad at the end (sound)' }, inputs: { audio: sound, start_index: 0, duration: keep / H3_FPS } }
+    sound = [cutSound, 0]
+  }
   wf[VIDEO_ID].inputs.images = images
   wf[VIDEO_ID].inputs.audio = sound
+}
+
+/**
+ * The frames a Film API window keeps after its carried head: `editKeepFrames` (its clip's own length, without the
+ * grid pad), at most what the parts deliver; null when it keeps them all.
+ */
+export function editKept(p: Pick<VideoGenerationParams, 'editCarry' | 'editKeepFrames'>, plan: EditChunk[]): number | null {
+  if (!p.editKeepFrames) return null
+  const delivered = plan.reduce((n, c) => n + c.frames - c.overlap, 0) - (p.editCarry ? H3_CONTEXT_FRAMES : 0)
+  return p.editKeepFrames < delivered ? p.editKeepFrames : null
+}
+
+/**
+ * New sound (spec 2026-11-30): the round of 2026-11-29's sound-only pass. A t2v render of the job's own checkpoint and
+ * schedule, its video latent pinned to the clip everywhere (`RaccoonH3MaskedRegion` with an empty mask) so only the
+ * audio stream is sampled, the prompt in H3's sound fields; then `RaccoonMuxSound` puts the new sound on the ORIGINAL
+ * file, its video stream copied, in place of CreateVideo/SaveVideo. Its own nodes carry fixed `snd:` ids: the inner
+ * build already used this builder's numbered ids.
+ */
+function buildNewSound(params: VideoGenerationParams): ComfyUIPrompt {
+  const frames = h3SoundFrames(params.editSourceFrames ?? NaN)
+  const size = h3EditSize(params)
+  if (!params.editSource || !size) throw new Error('Pick the clip to edit first (and let it finish reading)')
+  if (frames === null) throw new Error('Edit takes clips up to 15 s — trim this one first')
+  const wf = minimaxH3Workflow.buildPrompt({
+    ...params,
+    mode: 't2v',
+    prompt: h3NewSoundPrompt({ sounds: params.prompt, music: params.editMusic ?? '' }),
+    durationSeconds: frames / H3_FPS,
+    editVideoTask: undefined, inputImage: undefined, endImage: undefined, continueFrom: undefined, keyframes: undefined,
+    refImages: undefined, seedHunt: false, realismLora: false, matteSkin: false, swapFaces: undefined, refMod: undefined,
+    rife: false, upscale: false, sharpen: false, filmGrain: false,
+    lora1: '', lora2: '', lora3: '', lora4: '',
+  }) as Wf
+  Object.assign(wf[COND_ID].inputs, { width: size.w, height: size.h, length: frames })
+  const cap = Math.min(Math.floor(params.editSourceFrames!), frames)
+  wf['snd:load'] = {
+    class_type: 'VHS_LoadVideo',
+    _meta: { title: 'The clip, its picture pinned' },
+    inputs: {
+      video: params.editSource, force_rate: H3_FPS, custom_width: size.w, custom_height: size.h,
+      frame_load_cap: cap, skip_first_frames: 0, select_every_nth: 1,
+    },
+  }
+  let images: [string, number] = ['snd:load', 0]
+  if (frames > cap) {
+    // The grid is longer than the clip: pad with its last frame, so the new sound covers the whole clip.
+    wf['snd:last'] = { class_type: 'ImageFromBatch', inputs: { image: ['snd:load', 0], batch_index: cap - 1, length: 1 } }
+    wf['snd:more'] = { class_type: 'RepeatImageBatch', inputs: { image: ['snd:last', 0], amount: frames - cap } }
+    wf['snd:all'] = { class_type: 'ImageBatch', inputs: { image1: ['snd:load', 0], image2: ['snd:more', 0] } }
+    images = ['snd:all', 0]
+  }
+  wf['snd:mask'] = { class_type: 'SolidMask', inputs: { value: 0, width: size.w, height: size.h } }
+  const sampler = idOf('SamplerCustomAdvanced')
+  wf['snd:pin'] = {
+    class_type: 'RaccoonH3MaskedRegion',
+    _meta: { title: 'Keep the picture; sample only the sound' },
+    inputs: { latent: wf[sampler].inputs.latent_image, vae: wf[DECODE_ID].inputs.vae, images, mask: ['snd:mask', 0] },
+  }
+  wf[sampler].inputs.latent_image = ['snd:pin', 0]
+  wf['snd:mux'] = {
+    class_type: 'RaccoonMuxSound',
+    _meta: { title: 'The new sound on the original clip' },
+    inputs: {
+      clip: params.editSource,
+      audio: [AUDIO_ID, 0],
+      // Add needs an original track to keep; a clip with none renders Replace.
+      mode: params.editSoundMix === 'add' && params.editSourceHasAudio === true ? 'add' : 'replace',
+      keep: params.editSoundKeep ?? 0.7,
+      filename_prefix: wf[SAVE_ID].inputs.filename_prefix,
+    },
+  }
+  delete wf[SAVE_ID]
+  delete wf[VIDEO_ID]
+  delete wf[DECODE_ID]
+  return wf
+}
+
+/**
+ * Follow an edited frame on Viggle Remake (spec 2026-11-30 part 3): the round of 2026-11-29's `viggleGraph` on our
+ * vendored nodes. The clip is `<Video 1>`, the edited frame `<Picture 1>` and a keyframe pinned at frame 0 until sigma
+ * 0.9; its LoRA in bypass mode on the job's checkpoint (no edit LoRA, no AddGuide, no user LoRAs: the round ran none);
+ * euler on Viggle's six sigmas. Built from a t2v pass of the job (as New sound is), so the checkpoint, the save and
+ * the finishing switches are the ones every H3 job gets; the source's own sound is delivered. Fixed `v:` ids.
+ */
+function buildViggleFollow(params: VideoGenerationParams): ComfyUIPrompt {
+  const size = h3EditSize(params)
+  if (!params.editSource || !size) throw new Error('Pick the clip to edit first (and let it finish reading)')
+  const frames = viggleFrames(params.editSourceFrames ?? NaN)
+  if (frames === null) throw new Error(viggleClipProblem(params.editSourceFrames ?? NaN) ?? 'Viggle cannot take this clip')
+  const dims = viggleSize(size)
+  const wf = minimaxH3Workflow.buildPrompt({
+    ...params,
+    mode: 't2v',
+    prompt: '',
+    durationSeconds: frames / H3_FPS,
+    editVideoTask: undefined, inputImage: undefined, endImage: undefined, continueFrom: undefined, keyframes: undefined,
+    refImages: undefined, seedHunt: false, realismLora: false, matteSkin: false, swapFaces: undefined, refMod: undefined,
+    lora1: '', lora2: '', lora3: '', lora4: '',
+  }) as Wf
+  const sampler = idOf('SamplerCustomAdvanced')
+  const sound = params.editSourceHasAudio === true
+  wf['v:load'] = {
+    class_type: 'VHS_LoadVideo',
+    _meta: { title: 'Clip to edit' },
+    inputs: {
+      video: params.editSource, force_rate: H3_FPS, custom_width: dims.w, custom_height: dims.h,
+      frame_load_cap: frames, skip_first_frames: 0, select_every_nth: 1,
+    },
+  }
+  wf['v:ref'] = { class_type: 'LoadImage', _meta: { title: 'The edited first frame' }, inputs: { image: params.editFirstFrame! } }
+  wf['v:cond'] = {
+    class_type: 'RaccoonRemakeConditioning',
+    _meta: { title: 'Viggle Remake: the clip and the edited frame' },
+    inputs: {
+      clip: wf[COND_ID].inputs.clip, vae: wf[COND_ID].inputs.vae, audio_vae: wf[AUDIO_ID].inputs.vae,
+      source: ['v:load', 0], ref_1: ['v:ref', 0], prompt: h3ViggleFollowPrompt(params.prompt, frames), pins: '0',
+      frames, short_edge: Math.min(dims.w, dims.h),
+      // VHS raises on a clip with no audio stream: a silent clip leaves Viggle's held track silent.
+      ...(sound ? { audio: ['v:load', 2] } : {}),
+    },
+  }
+  wf['v:lora'] = { class_type: 'LoraLoaderBypassModelOnly', inputs: { model: [MODEL_ID, 0], lora_name: VIGGLE_LORA, strength_model: 1 } }
+  wf['v:until'] = { class_type: 'RaccoonRemakeKeyframeUntil', inputs: { model: ['v:lora', 0], keyframe_until: 0.9 } }
+  wf['v:noise'] = { class_type: 'RaccoonRemakeNoise', inputs: { positive: ['v:cond', 0], seed: wf[NOISE_ID].inputs.noise_seed } }
+  wf['v:sigmas'] = { class_type: 'ManualSigmas', inputs: { sigmas: VIGGLE_SIGMAS } }
+  wf[GUIDER_ID].inputs = { model: ['v:until', 0], conditioning: ['v:cond', 0] }
+  wf[SAMPLER_ID].inputs.sampler_name = 'euler'
+  Object.assign(wf[sampler].inputs, { noise: ['v:noise', 0], sigmas: ['v:sigmas', 0], latent_image: ['v:cond', 1] })
+  if (sound) wf[VIDEO_ID].inputs.audio = ['v:load', 2]
+  // The t2v pass's own conditioning, schedule and noise are replaced; nothing reads them now.
+  for (const id of [COND_ID, SCHED_ID, NOISE_ID]) delete wf[id]
+  return wf
 }
 
 export const minimaxH3Workflow: VideoWorkflowDefinition = {
@@ -1527,6 +1983,11 @@ export const minimaxH3Workflow: VideoWorkflowDefinition = {
     vramMode: 'low',
   },
   buildPrompt(params: VideoGenerationParams): ComfyUIPrompt {
+    if (params.mode === 'edit' && params.editVideoTask === 'new-sound') return buildNewSound(params)
+    if (params.mode === 'edit' && params.editVideoTask === 'follow-frame' && params.editEngine === 'viggle' && params.editFollow !== 'loose') {
+      return buildViggleFollow(params)
+    }
+    params = h3RefModRoute(params)
     const wf = JSON.parse(JSON.stringify(baseWorkflow)) as Wf
     const { codec: _auto, ...save } = wf[SAVE_ID].inputs
     wf[SAVE_ID].inputs = { ...save, ...H3_SAVE_ENCODING }
@@ -1547,7 +2008,7 @@ export const minimaxH3Workflow: VideoWorkflowDefinition = {
     if (editing) {
       // refHiFi is reference mode's: 'max' would size Edit's pictures far past
       // the tokens the part planner counts for them.
-      params = { ...params, continueFrom: undefined, inputImage: undefined, endImage: undefined, seedHunt: false, realismLora: false, refHiFi: false }
+      params = { ...params, continueFrom: undefined, inputImage: undefined, endImage: undefined, seedHunt: false, realismLora: false, matteSkin: false, refHiFi: false }
     }
     const editPlan = editing ? h3EditPlan(params) : null
     if (editing && (!params.editSource || !params.editSourceFrames || !params.editSourceWidth || !params.editSourceHeight)) {
@@ -1819,7 +2280,15 @@ export const minimaxH3Workflow: VideoWorkflowDefinition = {
       // The source's own sound. A clip with no audio stream keeps H3's track:
       // VHS extracts audio with ffmpeg and raises on a stream-less file.
       if (params.editSourceHasAudio === true) wf[VIDEO_ID].inputs.audio = [load, 2]
-      if (editPlan!.length > 1) appendEditChunks(wf, params, editPlan!, load, freshId)
+      const marked = h3Marked(params)
+      if (marked) {
+        const sampler = idOf('SamplerCustomAdvanced')
+        wf[sampler].inputs.latent_image = appendMarkedRegion(wf, params, wf[sampler].inputs.latent_image as [string, number], load, freshId, 1)
+      }
+      if (editPlan!.length > 1 || params.editCarry || editKept(params, editPlan!) !== null) appendEditChunks(wf, params, editPlan!, load, freshId)
+      const delivered = editKept(params, editPlan!) ?? editPlan!.reduce((n, c) => n + c.frames - c.overlap, 0) - (params.editCarry ? H3_CONTEXT_FRAMES : 0)
+      if (marked) appendMarkPaste(wf, params, load, delivered, freshId)
+      if (h3FollowColour(params)) appendFollowColour(wf, params, load, delivered, freshId)
       // The face, after the whole clip is stitched and before the finishing
       // chain grains or upscales it. Threshold 0: the clip's main face is the
       // one replaced (several people keep the manual "Swap faces & finish").
@@ -1991,6 +2460,8 @@ export const minimaxH3Workflow: VideoWorkflowDefinition = {
     // The finishing chain, unless the user asked to swap faces first — then it
     // runs in the swap job instead, over the swapped frames. See appendVideoPost.
     if (!params.swapFaces) appendVideoPost(wf, VIDEO_ID, params, freshId)
+
+    if (h3RefModActive(params)) appendRefMod(wf, params.refMod!, freshId)
 
     if (hunting) {
       // Candidates must NOT reach the gallery — they are throwaway. Core's

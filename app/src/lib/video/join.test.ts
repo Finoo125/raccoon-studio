@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildConcatList, buildConcatArgs, assertJoinable, orderClipsForJoin, deriveChain, clipRefFromUrl, refToPath, type ClipShape } from './join'
+import { buildConcatList, buildConcatArgs, assertJoinable, orderClipsForJoin, deriveChain, chainEndingAt, clipRefFromUrl, refToPath, type ClipShape } from './join'
 
 const shape = (over: Partial<ClipShape> = {}): ClipShape => ({
   sampleRate: 32000,
@@ -159,5 +159,21 @@ describe('path separators across the chain', () => {
     const fromGallery = 'video/MinimaxH3/2026-08-29/a.mp4'
     expect(fromJob).toBe(fromGallery)
     expect(deriveChain([{ path: 'b.mp4', continueFrom: fromGallery }, { path: fromJob }])).toEqual([fromGallery, 'b.mp4'])
+  })
+})
+
+describe('chainEndingAt (Open in Video Editing)', () => {
+  const j = (path: string, continueFrom?: string) => ({ path, continueFrom })
+  const jobs = [j('c.mp4', 'b.mp4'), j('x.mp4'), j('b.mp4', 'a.mp4'), j('a.mp4')]
+
+  it('walks back from the chosen clip, oldest first, whichever job is newest', () => {
+    expect(chainEndingAt('c.mp4', jobs)).toEqual(['a.mp4', 'b.mp4', 'c.mp4'])
+    expect(chainEndingAt('b.mp4', jobs)).toEqual(['a.mp4', 'b.mp4'])
+    expect(chainEndingAt('x.mp4', jobs)).toEqual(['x.mp4'])
+  })
+
+  it('a clip no job knows is a chain of one; Windows separators still chain', () => {
+    expect(chainEndingAt('z.mp4', jobs)).toEqual(['z.mp4'])
+    expect(chainEndingAt('video/H3/c.mp4', [j('video\\H3\\c.mp4', 'video\\H3\\b.mp4'), j('video/H3/b.mp4')])).toEqual(['video/H3/b.mp4', 'video/H3/c.mp4'])
   })
 })

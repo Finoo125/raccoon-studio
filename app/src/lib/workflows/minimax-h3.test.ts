@@ -27,7 +27,7 @@ import {
   H3_EROS,
   h3UsesEros,
   H3_REF_BUDGET,
-  H3_REF_ROLES,
+  H3_REF_ROLES, AUDIO_BIND, AUDIO_MARKER, h3RefCheckpointFor,
   compactRefRoles,
   orderedRefImages,
   refPictureNumber,
@@ -35,6 +35,7 @@ import {
   compactRefs,
   h3Task,
   H3_REALISM_LORA,
+  H3_MATTE_LORA,
   H3_REALISM_STRENGTH,
   H3_REALISM_TRIGGER,
   withRealismTrigger,
@@ -42,6 +43,7 @@ import {
   h3DeliveredSeconds,
   H3_EDIT,
   H3_EDIT_MAX_FRAMES,
+  EDIT_WINDOW_MAX_FRAMES,
   h3EditFrames,
   H3_HYBRID,
   H3_SPARSEREF,
@@ -60,6 +62,11 @@ import {
   H3_EDIT_FFP_LORA,
   h3EditKind,
   h3LooseEditPrompt,
+  h3EditSize,
+  h3PersonSwapPrompt,
+  h3RefModActive,
+  h3RefModRoute,
+  H3_VIDEO_VAE,
 } from './minimax-h3'
 import { planEditChunks } from './h3-edit-chunks'
 import { MINIMAX_H3_ASSETS } from '@/lib/models/minimax-h3-assets'
@@ -1206,6 +1213,19 @@ describe('realism adapter', () => {
   })
 })
 
+describe('matte skin (Realism Slider)', () => {
+  const loras = (wf: Record<string, ComfyUIPromptNode>) =>
+    Object.values(wf).filter((n) => n.class_type === 'LoraLoaderModelOnly').map((n) => [n.inputs.lora_name, n.inputs.strength_model])
+
+  it('is absent unless asked for, and loads at the measured 2.0 after the realism adapter', () => {
+    expect(loras(build({})).map(([n]) => n)).not.toContain(H3_MATTE_LORA)
+    const on = loras(build({ realismLora: true, matteSkin: true }))
+    expect(on).toContainEqual([H3_MATTE_LORA, 2])
+    expect(on.findIndex(([n]) => n === H3_REALISM_LORA)).toBeLessThan(on.findIndex(([n]) => n === H3_MATTE_LORA))
+    expect(danglingLinks(build({ matteSkin: true, turbo: 'fast' }))).toEqual([])
+  })
+})
+
 describe('withRealismTrigger', () => {
   it('puts the trigger above the fields, not above the alignment line', () => {
     // The first line of an i2v/fl2v prompt is a mandatory alignment instruction
@@ -1528,6 +1548,21 @@ describe('reference roles', () => {
   })
 })
 
+describe('h3RefCheckpointFor (a hand-off into reference mode that names no checkpoint)', () => {
+  const none = { ref2v: false, eros: false, hybrid: false, sparseref: false, prism: false }
+  it('keeps a pick that can run reference mode', () => {
+    expect(h3RefCheckpointFor('eros', { ...none, eros: true, prism: true })).toBe('eros')
+  })
+  it('otherwise takes the first installed one, PRISM first', () => {
+    expect(h3RefCheckpointFor('base', { ...none, prism: true, hybrid: true })).toBe('prism')
+    expect(h3RefCheckpointFor(undefined, { ...none, hybrid: true })).toBe('hybrid')
+    expect(h3RefCheckpointFor('prism', { ...none, ref2v: true })).toBe('base')
+  })
+  it('is null with none installed', () => {
+    expect(h3RefCheckpointFor('base', none)).toBeNull()
+  })
+})
+
 describe('typed briefs in reference mode', () => {
   // Roles used to reach the render only through the prompt writer. A brief the
   // user typed went to H3 with no <Picture N> in it, so nothing said which
@@ -1573,6 +1608,89 @@ describe('typed briefs in reference mode', () => {
 
   it('leaves an unroled reference render exactly as typed', () => {
     expect(roled({ refImageRoles: undefined })).toBe('She waves at the camera.')
+  })
+
+  // Generate Audio's two hand-offs (spec 2026-11-30): the role travels as data, so the user's
+  // pictures keep their binding (typing <Audio 1> would switch the binding off).
+  describe('audio roles', () => {
+    const typedOnly = { refImages: undefined, refImageRoles: undefined }
+
+    it('adds nothing when no audio has a role', () => {
+      expect(roled({ refAudios: ['voices/a-h3.wav'] })).toBe(roled())
+      expect(roled({ ...typedOnly, refAudios: ['voices/a-h3.wav'] })).toBe('She waves at the camera.')
+    })
+
+    it('declares a voice as a timbre reference', () => {
+      const p = roled({ ...typedOnly, refAudios: ['voices/a-h3.wav'], refAudioRoles: [{ kind: 'voice' }] })
+      expect(p.split('\n')[0]).toBe('For the target video, the attached references are used as follows: <Audio 1> is reference.')
+      expect(p).toContain('<Audio 1> is the voice-timbre reference for the speaker (S1).')
+      expect(p.split('\n').at(-1)).toBe('She waves at the camera.')
+    })
+
+    it('declares an exact line as fully_copy with its words', () => {
+      const p = roled({
+        ...typedOnly,
+        refAudios: ['voices/lines/x.wav'],
+        refAudioRoles: [{ kind: 'line', words: 'Ich kann nicht glauben, dass du hier bist.', language: 'German' }],
+      })
+      expect(p.split('\n')[0]).toContain('<Audio 1> is fully_copy.')
+      expect(p).toContain('<Audio 1> is the dialogue of the speaker (S1), reused exactly as it is: ' +
+        '<d>[German] Ich kann nicht glauben, dass du hier bist.</d>')
+    })
+
+    it('declares pictures and audio together, picture numbering unchanged', () => {
+      const p = roled({ refAudios: [undefined, 'voices/a-h3.wav'], refAudioRoles: [undefined, { kind: 'voice' }] })
+      const [head] = p.split('\n')
+      expect(head).toContain('<Picture 1> is partially_preserved.')
+      expect(head).toContain('<Picture 5> is fully_preserved. <Audio 1> is reference.')
+      expect(p).toContain('The setting is the place from <Picture 4>.')
+      expect(p).toContain('<Audio 1> is the voice-timbre reference')
+    })
+
+    // The writer's repair (`_enforce_audio_roles` in h3_brain.py) says the same words and markers.
+    it('binds sounds with the same words and markers as the prompt writer', () => {
+      const brain = readFileSync(
+        join(process.cwd(), '..', 'comfyui', 'vendor-custom-nodes', 'RaccoonVideoNodes', 'h3_brain.py'),
+        'utf-8',
+      )
+      const table = (name: string) => {
+        const t = brain.slice(brain.indexOf(`${name} = {`))
+        return Object.fromEntries(
+          [...t.slice(0, t.indexOf('\n}')).matchAll(/^\s{4}"([a-z_]+)": "([^"]+)"/gm)].map((m) => [m[1], m[2]]),
+        )
+      }
+      expect(table('_AUDIO_BIND')).toEqual(AUDIO_BIND)
+      expect(table('_AUDIO_ROLE_MARKER')).toEqual(AUDIO_MARKER)
+    })
+
+    // The guide tells the user to add the character's picture beside an exact line, with no role set.
+    it('declares a picture without a role beside a roled sound, and binds nothing for it', () => {
+      const p = roled({
+        refImages: ['mara.png'], refImageRoles: undefined, refAudios: ['voices/lines/x.wav'],
+        refAudioRoles: [{ kind: 'line', words: 'Then we talk.', language: 'English' }],
+      })
+      expect(p.split('\n')[0]).toBe(
+        'For the target video, the attached references are used as follows: <Picture 1> is fully_preserved. <Audio 1> is fully_copy.',
+      )
+      expect(p).not.toContain('from <Picture 1>')
+    })
+
+    it('a prompt tagged by hand still declares and binds its exact line, and no pictures (B-34)', () => {
+      const tagged = '<Picture 1> looks at us and says: <Audio 1>'
+      const p = roled({
+        prompt: tagged, refImages: ['a.png'], refImageRoles: ['character'],
+        refAudios: ['a.wav'], refAudioRoles: [{ kind: 'line', words: 'Welcome aboard.', language: 'English' }],
+      })
+      expect(p.split('\n')[0]).toBe('For the target video, the attached references are used as follows: <Audio 1> is fully_copy.')
+      expect(p).toContain('<d>[English] Welcome aboard.</d>')
+      expect(p).not.toContain('is the person from')
+      expect(p.endsWith(tagged)).toBe(true)
+    })
+
+    it('leaves a prompt that already declares its audio alone (the writer does)', () => {
+      const written = 'For the target video, the attached references are used as follows: <Audio 1> is reference.\n\nShe speaks.'
+      expect(roled({ prompt: written, refAudios: ['a.wav'], refAudioRoles: [{ kind: 'voice' }] })).toBe(written)
+    })
   })
 
   it('declares an unroled picture the way the writer does, and binds nothing for it', () => {
@@ -1839,6 +1957,55 @@ describe('edit mode', () => {
         expect(long()).toEqual(long())
         expect(edit({ editJoin: 'fast' })).toEqual(edit())
         expect(nodeOf(edit(), 'ImageBatch')).toBeUndefined()
+      })
+
+      describe('a window (Film API edits)', () => {
+        // Take k−1's last 39 frames + take k (120) + pad to the grid: 175.
+        const carried = (over: Partial<VideoGenerationParams> = {}) =>
+          edit({ editSourceFrames: 175, editCarry: 'film/job/w1.mp4', editKeepFrames: 120, ...over })
+
+        it('renders a 15.5 s clip with its carried head and pad, in parts of up to 15 s', () => {
+          expect(h3EditFrames(175, true)).toBe(175)
+          expect(h3EditFrames(EDIT_WINDOW_MAX_FRAMES, true)).toBe(413)
+          expect(h3EditFrames(EDIT_WINDOW_MAX_FRAMES + 1, true)).toBeNull()
+          expect(h3EditFrames(413)).toBeNull()
+          const plan = h3EditPlan(base({ mode: 'edit', editSourceWidth: 608, editSourceHeight: 1056, editSourceFrames: 413, vramMode: 'high', editKeepFrames: 372 }))!
+          expect(plan.length).toBeGreaterThan(1)
+          expect(plan.every((c) => c.frames <= H3_EDIT_MAX_FRAMES)).toBe(true)
+        })
+
+        it("freezes the window before's tail at the head, then drops it and the pad", () => {
+          const wf = carried()
+          const carry = all(wf, 'VHS_LoadVideo').find(([, n]) => n.inputs.video === 'film/job/w1.mp4 [output]')!
+          const cond = all(wf, 'MiniMaxH3ReferenceToVideo')[0]
+          expect([carry[1].inputs.custom_width, carry[1].inputs.custom_height]).toEqual([cond[1].inputs.width, cond[1].inputs.height])
+          const [prefixId, prefix] = all(wf, 'RaccoonH3MaskedPrefix')[0]
+          expect(all(wf, 'RaccoonH3MaskedPrefix').length).toBe(1)
+          expect(prefix.inputs).toMatchObject({ latent: [cond[0], 1], video: [carry[0], 0], audio: [carry[0], 2], context_frames: 39 })
+          expect(nodeOf(wf, 'SamplerCustomAdvanced')!.inputs.latent_image).toEqual([prefixId, 0])
+          const cuts = all(wf, 'ImageFromBatch').map(([id, n]) => ({ id, at: n.inputs.batch_index, length: n.inputs.length }))
+          expect(cuts.map((c) => [c.at, c.length])).toEqual([[39, 4096], [0, 120]])
+          expect(nodeOf(wf, 'CreateVideo')!.inputs.images).toEqual([cuts[1].id, 0])
+          const trims = all(wf, 'TrimAudioDuration').map(([, n]) => [n.inputs.start_index, n.inputs.duration])
+          expect(trims).toEqual([[39 / 24, (175 - 39) / 24], [0, 120 / 24]])
+          expect(danglingLinks(wf)).toEqual([])
+        })
+
+        it('keeps every frame after the head without editKeepFrames, and carries over parts', () => {
+          const wf = carried({ editKeepFrames: undefined })
+          expect(all(wf, 'ImageFromBatch').map(([, n]) => n.inputs.batch_index)).toEqual([39])
+          // The first window has no carry: its pad still goes.
+          const first = edit({ editSourceFrames: 124, editKeepFrames: 120 })
+          expect(nodeOf(first, 'RaccoonH3MaskedPrefix')).toBeUndefined()
+          expect(all(first, 'ImageFromBatch').map(([, n]) => [n.inputs.batch_index, n.inputs.length])).toEqual([[0, 120]])
+          expect(all(first, 'TrimAudioDuration').map(([, n]) => [n.inputs.start_index, n.inputs.duration])).toEqual([[0, 124 / 24], [0, 120 / 24]])
+          expect(danglingLinks(first)).toEqual([])
+          expect(edit({ editKeepFrames: 124 })).toEqual(edit())
+          const parts = long({ editSourceFrames: 413, editCarry: 'w.mp4', editKeepFrames: 360 })
+          expect(all(parts, 'RaccoonH3MaskedPrefix').length).toBe(all(parts, 'SamplerCustomAdvanced').length)
+          expect(all(parts, 'ImageFromBatch').at(-1)![1].inputs).toMatchObject({ batch_index: 0, length: 360 })
+          expect(danglingLinks(parts)).toEqual([])
+        })
       })
     })
 
@@ -2371,5 +2538,474 @@ describe('h3KeyframeClipSeconds', () => {
     // 10 s continuation: middle frame 141, end 242 on the render timeline.
     expect(h3KeyframeClipSeconds(141, true)).toBeCloseTo(4.25)
     expect(h3KeyframeClipSeconds(242, true)).toBeCloseTo(203 / 24)
+  })
+})
+
+/** Today's edit graphs, pinned before tasks existed: an edit job without `editVideoTask` must keep building these. */
+const EDIT = base({
+  mode: 'edit', prompt: 'Change her blazer into a red leather jacket', editSource: 'video/MinimaxH3/2026-09-06/cafe.mp4 [output]',
+  editKind: 'vfx', editSourceWidth: 864, editSourceHeight: 480, editSourceFrames: 124, editSourceHasAudio: true, filmGrain: false,
+})
+const VFX_EDIT = { ...EDIT, editPictures: ['fit.png', 'beach.png'], editPictureRoles: ['outfit', 'location'] }
+
+describe('edit graphs without a task', () => {
+  it('a vfx edit with an outfit and a place picture', () => {
+    expect(minimaxH3Workflow.buildPrompt(VFX_EDIT)).toMatchSnapshot()
+  })
+  it('a style edit', () => {
+    expect(minimaxH3Workflow.buildPrompt({ ...EDIT, editKind: 'style', prompt: 'a hand-drawn anime style' })).toMatchSnapshot()
+  })
+  it('a head edit with a described face picture', () => {
+    expect(minimaxH3Workflow.buildPrompt({
+      ...EDIT, editKind: 'head', prompt: '', editPictures: ['face.png'], editPictureRoles: ['character'],
+      editPictureNotes: ['woman, fifties, short silver pixie cut'],
+    })).toMatchSnapshot()
+  })
+  // Pinned before Follow an edited frame (spec 2026-11-30 part 3): these jobs must keep their graph byte for byte.
+  it('a first-frame edit', () => {
+    expect(minimaxH3Workflow.buildPrompt({ ...VFX_EDIT, editFirstFrame: 'first.png' })).toMatchSnapshot()
+  })
+  it('a Change something + first-frame job', () => {
+    expect(minimaxH3Workflow.buildPrompt({ ...VFX_EDIT, editFirstFrame: 'first.png', editVideoTask: 'change' })).toMatchSnapshot()
+  })
+})
+
+describe('Follow an edited frame', () => {
+  const OLD = { ...VFX_EDIT, editFirstFrame: 'first.png', editVideoTask: 'change' } as VideoGenerationParams
+  it('renders exactly like the old Change something + first-frame job with the match off', () => {
+    expect(minimaxH3Workflow.buildPrompt({ ...OLD, editVideoTask: 'follow-frame', editMatchColour: false }))
+      .toEqual(minimaxH3Workflow.buildPrompt(OLD))
+  })
+  it('keeps the pictures block: the first frame, then the roled pictures in today\'s order', () => {
+    expect(h3EditPictures({ ...OLD, editVideoTask: 'follow-frame' })).toEqual(h3EditPictures(OLD))
+    expect(h3EditPictures({ ...OLD, editVideoTask: 'follow-frame' }).map((x) => x.file)).toEqual(['first.png', 'fit.png', 'beach.png'])
+  })
+
+  type Wf = Record<string, ComfyUIPromptNode>
+  const at = (wf: Wf, ref: unknown) => wf[(ref as [string, number])[0]]
+  const FF = { ...EDIT, editVideoTask: 'follow-frame', editFirstFrame: 'first.png' } as VideoGenerationParams
+  const match = (wf: Wf) => Object.entries(wf).find(([, n]) => n.class_type === 'RaccoonFollowFrameColour')
+
+  it('matches the edited colours after the stitch and before the face swap', () => {
+    const person = { editPictures: ['me.png'], editPictureRoles: ['character'], editFaceChecked: 'me.png' }
+    const wf = minimaxH3Workflow.buildPrompt({ ...FF, ...person }) as Wf
+    const plain = minimaxH3Workflow.buildPrompt({ ...FF, editMatchColour: false }) as Wf
+    const [matchId, node] = match(wf)!
+    expect(node.inputs.images).toEqual(nodeOf(plain, 'CreateVideo')!.inputs.images)
+    expect(at(wf, node.inputs.source)).toMatchObject({ class_type: 'VHS_LoadVideo', inputs: { video: FF.editSource, skip_first_frames: 0, frame_load_cap: 124 } })
+    expect(at(wf, node.inputs.edited)).toMatchObject({ class_type: 'LoadImage', inputs: { image: 'first.png' } })
+    // The region is found again on every frame against the source: no SAM, no tracking to lose it.
+    expect(node.inputs.model).toBeUndefined()
+    expect(Object.values(wf).some((n) => n.class_type === 'CheckpointLoaderSimple')).toBe(false)
+    expect(node.inputs).toEqual(expect.objectContaining({ threshold: 12, grow: 8, soft: 6 }))
+    const [swapId, swap] = Object.entries(wf).find(([, n]) => n.class_type === 'RaccoonVideoFaceSwap')!
+    expect(swap.inputs.image).toEqual([matchId, 0])
+    expect(nodeOf(wf, 'CreateVideo')!.inputs.images).toEqual([swapId, 0])
+    expect(danglingLinks(wf)).toEqual([])
+  })
+
+  it('on a two-part clip the match takes the stitched clip, and the source as long as it', () => {
+    const p = { ...FF, editSourceWidth: 608, editSourceHeight: 1056, editSourceFrames: 362, vramMode: 'medium' } as VideoGenerationParams
+    const wf = minimaxH3Workflow.buildPrompt(p) as Wf
+    const [lastBatch] = Object.entries(wf).filter(([, n]) => n.class_type === 'ImageBatch').at(-1)!
+    expect(match(wf)![1].inputs.images).toEqual([lastBatch, 0])
+    const delivered = h3EditPlan(p)!.reduce((n, c) => n + c.frames - c.overlap, 0)
+    expect(at(wf, match(wf)![1].inputs.source).inputs).toMatchObject({ skip_first_frames: 0, frame_load_cap: delivered })
+  })
+
+  it('no match with the switch off, on Viggle, under Loosely, and for an old Change something job', () => {
+    for (const p of [
+      { ...FF, editMatchColour: false }, { ...FF, editEngine: 'viggle' },
+      { ...FF, editFollow: 'loose' }, { ...FF, editVideoTask: 'change' },
+    ] as VideoGenerationParams[]) {
+      expect(match(minimaxH3Workflow.buildPrompt(p) as Wf), JSON.stringify(p)).toBeUndefined()
+    }
+  })
+
+  describe('Viggle', () => {
+    const V = { ...FF, editEngine: 'viggle', h3Checkpoint: 'prism', seed: 31, lora1: 'mine.safetensors', realismLora: true } as VideoGenerationParams
+    const one = (wf: Wf, cls: string) => {
+      const found = Object.entries(wf).filter(([, n]) => n.class_type === cls)
+      expect(found, cls).toHaveLength(1)
+      return found[0]
+    }
+
+    it("renders Viggle Remake's graph on the job's checkpoint, the edited frame pinned at frame 0", () => {
+      const wf = minimaxH3Workflow.buildPrompt(V) as Wf
+      const [, cond] = one(wf, 'RaccoonRemakeConditioning')
+      expect(cond.inputs).toMatchObject({ frames: 124, short_edge: 480, pins: '0' })
+      expect(at(wf, cond.inputs.ref_1)).toMatchObject({ class_type: 'LoadImage', inputs: { image: 'first.png' } })
+      expect(at(wf, cond.inputs.source)).toMatchObject({
+        class_type: 'VHS_LoadVideo', inputs: { video: FF.editSource, custom_width: 864, custom_height: 480, frame_load_cap: 124, force_rate: 24 },
+      })
+      expect(cond.inputs.audio).toEqual([...(cond.inputs.source as [string, number]).slice(0, 1), 2])
+      const [loraId, lora] = one(wf, 'LoraLoaderBypassModelOnly')
+      expect(lora.inputs).toMatchObject({ lora_name: 'viggle_remake_edit_comfyui.safetensors', strength_model: 1 })
+      expect(at(wf, lora.inputs.model)).toMatchObject({ class_type: 'UNETLoader', inputs: { unet_name: 'PRISM_DMAD_PDMD_int8.safetensors' } })
+      const [untilId, until] = one(wf, 'RaccoonRemakeKeyframeUntil')
+      expect(until.inputs).toEqual({ model: [loraId, 0], keyframe_until: 0.9 })
+      const [, noise] = one(wf, 'RaccoonRemakeNoise')
+      expect(noise.inputs.seed).toBe(31)
+      const [, sample] = one(wf, 'SamplerCustomAdvanced')
+      expect(at(wf, sample.inputs.noise).class_type).toBe('RaccoonRemakeNoise')
+      expect(at(wf, sample.inputs.sigmas).inputs.sigmas).toBe('1.0, 0.983607, 0.96, 0.923077, 0.857143, 0.705882, 0.0')
+      expect(at(wf, sample.inputs.sampler).inputs.sampler_name).toBe('euler')
+      expect(at(wf, sample.inputs.guider)).toMatchObject({ inputs: { model: [untilId, 0] } })
+      expect(sample.inputs.latent_image).toEqual([one(wf, 'RaccoonRemakeConditioning')[0], 1])
+      // The source's own sound, as every Exactly edit delivers it.
+      expect(nodeOf(wf, 'CreateVideo')!.inputs.audio).toEqual(cond.inputs.audio)
+      expect(danglingLinks(wf)).toEqual([])
+    })
+
+    it('takes no AddGuide, colour match, user LoRA or realism adapter; the finishing switches still apply', () => {
+      const wf = minimaxH3Workflow.buildPrompt({ ...V, filmGrain: true }) as Wf
+      for (const cls of ['MiniMaxH3AddGuide', 'RaccoonFollowFrameColour', 'MiniMaxH3ImageToVideo']) expect(nodeOf(wf, cls), cls).toBeUndefined()
+      const loras = Object.values(wf).filter((n) => n.class_type === 'LoraLoaderModelOnly').map((n) => n.inputs.lora_name)
+      expect(loras).not.toContain('mine.safetensors')
+      expect(loras).not.toContain(H3_REALISM_LORA)
+      expect(nodeOf(wf, 'Film Grain')).toBeDefined()
+      expect(nodeOf(wf, 'SaveVideo')!.inputs.filename_prefix).toBe(nodeOf(minimaxH3Workflow.buildPrompt(FF) as Wf, 'SaveVideo')!.inputs.filename_prefix)
+    })
+
+    it('a silent clip keeps the track Viggle held (silence)', () => {
+      const wf = minimaxH3Workflow.buildPrompt({ ...V, editSourceHasAudio: false }) as Wf
+      const [, cond] = one(wf, 'RaccoonRemakeConditioning')
+      expect(cond.inputs.audio).toBeUndefined()
+      expect(at(wf, nodeOf(wf, 'CreateVideo')!.inputs.audio).class_type).toBe('VAEDecodeAudio')
+    })
+
+    it('renders in one pass: no parts, no Joins row', () => {
+      expect(h3EditPlan({ ...V, editSourceWidth: 608, editSourceHeight: 1056, editSourceFrames: 360, vramMode: 'high' }))
+        .toEqual([{ start: 0, frames: 345, overlap: 0 }])
+    })
+
+    it('refuses a clip Viggle cannot take', () => {
+      expect(() => minimaxH3Workflow.buildPrompt({ ...V, editSourceFrames: 400 })).toThrow('Up to 14 s with Viggle')
+    })
+  })
+})
+
+describe('edit tasks in the builder', () => {
+  it('the LoRA and the picture role follow the task, whatever the form still holds', () => {
+    const p = { ...EDIT, editVideoTask: 'outfit', editKind: 'head', editPictures: ['o.png', 'stale.png'], editPictureRoles: ['character', 'location'] } as VideoGenerationParams
+    expect(h3EditKind(p)).toBe('vfx')
+    expect(h3EditPictures(p)).toEqual([{ file: 'o.png', role: 'outfit' }])
+    expect(h3EditPictures({ ...p, editVideoTask: 'weather' })).toEqual([])
+  })
+  it("'change' and no task build the same graph", () => {
+    expect(minimaxH3Workflow.buildPrompt({ ...VFX_EDIT, editVideoTask: 'change' })).toEqual(minimaxH3Workflow.buildPrompt(VFX_EDIT))
+  })
+})
+
+/** Edit Video's Mark an area (spec 2026-11-29-edit-video-mark-area-design.md): only the marked area is made anew. */
+describe('a marked area', () => {
+  const TRACK = 'edit-video-marks/t_00001.mkv [output]'
+  const MARK = {
+    mode: 'edit', prompt: 'Make her grey hoodie bright red.', editSource: 'walk.mp4', editVideoTask: 'change', editKind: 'vfx',
+    editSourceWidth: 608, editSourceHeight: 1056, editSourceFrames: 124, editSourceHasAudio: true, filmGrain: false, vramMode: 'medium',
+    editWhere: 'area', editTrack: TRACK, editKeys: [{ frame: 0, image: 'f.png', mask: 'm.png' }], editMarkFollow: true, editGrow: 16, editSoft: 12,
+  } as const
+  const marked = (over: Partial<VideoGenerationParams> = {}) => build({ ...MARK, ...over } as Partial<VideoGenerationParams>)
+  const unmarked = (over: Partial<VideoGenerationParams> = {}) =>
+    build({ ...MARK, editWhere: undefined, editTrack: undefined, editKeys: undefined, editMarkFollow: undefined, editGrow: undefined, editSoft: undefined, ...over } as Partial<VideoGenerationParams>)
+  type Wf = Record<string, ComfyUIPromptNode>
+  const at = (wf: Wf, ref: unknown) => wf[(ref as [string, number])[0]]
+  const all = (wf: Wf, cls: string) => Object.entries(wf).filter(([, n]) => n.class_type === cls)
+  const sourceLoads = (wf: Wf) => all(wf, 'VHS_LoadVideo').filter(([, n]) => n.inputs.video === 'walk.mp4')
+  const trackLoads = (wf: Wf) => all(wf, 'VHS_LoadVideo').filter(([, n]) => n.inputs.video === TRACK)
+
+  it('regenerates only the mark grown by Grow + Soft edge, from the track at the source load size', () => {
+    const wf = marked()
+    const sampler = nodeOf(wf, 'SamplerCustomAdvanced')!
+    const region = at(wf, sampler.inputs.latent_image)
+    expect(region.class_type).toBe('RaccoonH3MaskedRegion')
+    const [srcId, src] = sourceLoads(wf)[0]
+    expect(region.inputs.images).toEqual([srcId, 0])
+    const grow = at(wf, region.inputs.mask)
+    expect(grow.class_type).toBe('GrowMask')
+    expect(grow.inputs.expand).toBe(28)
+    const track = at(wf, at(wf, grow.inputs.mask).inputs.image)
+    expect(track.inputs).toMatchObject({ video: TRACK, custom_width: src.inputs.custom_width, custom_height: src.inputs.custom_height, frame_load_cap: src.inputs.frame_load_cap })
+    expect(danglingLinks(wf)).toEqual([])
+  })
+
+  it('pastes the result onto the source through the mark grown by Grow and blurred by Soft edge', () => {
+    const wf = marked()
+    const comp = at(wf, nodeOf(wf, 'CreateVideo')!.inputs.images)
+    expect(comp.class_type).toBe('ImageCompositeMasked')
+    expect(comp.inputs).toMatchObject({ x: 0, y: 0, resize_source: false })
+    expect(at(wf, comp.inputs.destination).inputs).toMatchObject({ video: 'walk.mp4', frame_load_cap: 124, skip_first_frames: 0 })
+    // Review 2026-11-29 #5: one node grows and blurs a few frames at a time (core GrowMask + ImageBlur, the same
+    // values): core ImageBlur moved the whole clip to the GPU, ~10 GB for 15 s at the high tier.
+    const soft = at(wf, comp.inputs.mask)
+    expect(soft.class_type).toBe('RaccoonSoftMask')
+    expect(soft.inputs).toMatchObject({ grow: 16, blur_radius: 12, sigma: 6 })
+    expect(at(wf, at(wf, soft.inputs.mask).inputs.image).inputs.video).toBe(TRACK)
+    expect(Object.values(wf).some((n) => n.class_type === 'ImageBlur')).toBe(false)
+  })
+
+  it('a Soft edge of 0 grows only, and a Soft edge of 48 is clamped as on Edit Image', () => {
+    const soft = (s: number) => { const wf = marked({ editSoft: s }); return at(wf, at(wf, nodeOf(wf, 'CreateVideo')!.inputs.images).inputs.mask) }
+    expect(soft(0).inputs).toMatchObject({ grow: 16, blur_radius: 0 })
+    expect(soft(48).inputs).toMatchObject({ blur_radius: 31, sigma: 10 })
+  })
+
+  it('pastes back before the face swap and the finishing switches, which then run over the whole clip', () => {
+    const wf = marked({ editPictures: ['me.png'], editPictureRoles: ['character'], editFaceChecked: 'me.png', rife: true })
+    const [swapId, swap] = all(wf, 'RaccoonVideoFaceSwap')[0]
+    expect(Object.values(swap.inputs).some((v) => Array.isArray(v) && at(wf, v)?.class_type === 'ImageCompositeMasked')).toBe(true)
+    expect(nodeOf(wf, 'RIFEInterpolation')!.inputs.images).toEqual([swapId, 0])
+  })
+
+  it('splits the mark with a clip that renders in parts; a later part keeps its frozen head', () => {
+    const wf = marked({ editSourceFrames: 362 })
+    const src = sourceLoads(wf).filter(([, n]) => Number(n.inputs.frame_load_cap) < 362)
+    const tracks = trackLoads(wf).filter(([, n]) => Number(n.inputs.frame_load_cap) < 362)
+    expect(src.length).toBeGreaterThan(1)
+    expect(tracks.map(([, n]) => [n.inputs.skip_first_frames, n.inputs.frame_load_cap]))
+      .toEqual(src.map(([, n]) => [n.inputs.skip_first_frames, n.inputs.frame_load_cap]))
+    const regions = all(wf, 'RaccoonH3MaskedRegion')
+    expect(regions).toHaveLength(src.length)
+    expect(regions.slice(1).every(([, n]) => at(wf, n.inputs.latent).class_type === 'RaccoonH3MaskedPrefix')).toBe(true)
+    // the paste-back covers the whole delivered clip
+    const comp = at(wf, nodeOf(wf, 'CreateVideo')!.inputs.images)
+    expect(at(wf, comp.inputs.destination).inputs).toMatchObject({ video: 'walk.mp4', skip_first_frames: 0, frame_load_cap: 362 })
+    expect(danglingLinks(wf)).toEqual([])
+  })
+
+  it('a whole-clip task, or no track, builds the unmarked graph exactly', () => {
+    expect(marked({ editVideoTask: 'weather', prompt: 'night, heavy rain' })).toEqual(unmarked({ editVideoTask: 'weather', prompt: 'night, heavy rain' }))
+    expect(marked({ editTrack: undefined })).toEqual(unmarked())
+    expect(marked({ editWhere: 'whole' })).toEqual(unmarked())
+  })
+})
+
+describe('h3EditSize', () => {
+  it('is the size the edit renders at, so a mark drawn on a still of that size lines up', () => {
+    const p = base({ mode: 'edit', prompt: 'x', editSource: 'c.mp4', editKind: 'vfx', editSourceWidth: 1080, editSourceHeight: 1920, editSourceFrames: 124, vramMode: 'medium' })
+    const cond = nodeOf(minimaxH3Workflow.buildPrompt(p) as Record<string, ComfyUIPromptNode>, 'MiniMaxH3ReferenceToVideo')!
+    expect(h3EditSize(p)).toEqual({ w: cond.inputs.width, h: cond.inputs.height })
+    expect(h3EditSize({ ...p, editSourceWidth: undefined })).toBeNull()
+  })
+})
+
+// Part 3 (spec 2026-11-30-edit-video-new-tasks-design.md): Character Swap v1.1 swapped 6/6 in the round of 2026-11-29
+// (face vs the picture 0.35 walk / 0.58 talk), built exactly as the round's leg: today's Exactly edit graph with the
+// Character Swap LoRA in place of vfx_edit and the author's body_swap template.
+describe('Swap person', () => {
+  const SRC = 'video/MinimaxH3/2026-09-06/walk.mp4 [output]'
+  const job = (over: Partial<VideoGenerationParams> = {}) => base({
+    mode: 'edit', editVideoTask: 'swap-person', prompt: 'woman, long platinum blonde hair', editSource: SRC,
+    editSourceWidth: 608, editSourceHeight: 1056, editSourceFrames: 124, editSourceHasAudio: true,
+    editPictures: ['linnea.png'], editPictureRoles: ['character'], h3Checkpoint: 'prism', filmGrain: false, ...over,
+  })
+  const wf = (over: Partial<VideoGenerationParams> = {}) =>
+    minimaxH3Workflow.buildPrompt(job(over)) as unknown as Record<string, ComfyUIPromptNode>
+
+  it('loads the Character Swap LoRA in place of the edit LoRA', () => {
+    const loras = Object.values(wf()).filter((n) => n.class_type === 'LoraLoaderModelOnly').map((n) => n.inputs.lora_name)
+    expect(loras).toContain('minimax_h3_character_swap_v1.1_ref2va_fro.safetensors')
+    expect(loras).not.toContain('minimax_h3_vfx_edit_v1.0_r128.safetensors')
+    const cs = Object.values(wf()).find((n) => n.inputs.lora_name === 'minimax_h3_character_swap_v1.1_ref2va_fro.safetensors')!
+    expect(cs.inputs.strength_model).toBe(1)
+  })
+  it('writes the body_swap template with the description', () => {
+    const cond = nodeOf(wf(), 'MiniMaxH3ReferenceToVideo')!
+    expect(String(cond.inputs.prompt).startsWith('body_swap: subject_definitions: <Subject 1> is the woman, long platinum blonde hair shown in <Picture 1>')).toBe(true)
+    expect(h3PersonSwapPrompt('man, short dark hair.\nblue suit')).toContain('<Subject 1> is the man, short dark hair. blue suit shown in <Picture 1>')
+  })
+  it('anchors the clip and sends the person as <Picture 1>', () => {
+    const g = wf()
+    const guides = Object.values(g).filter((n) => n.class_type === 'MiniMaxH3AddGuide')
+    expect(guides).toHaveLength(1)
+    expect(guides[0].inputs.frame_idx).toBe(0)
+    const ref = nodeOf(g, 'MiniMaxH3ReferenceToVideo')!.inputs['ref_images.ref_image_0'] as [string, number]
+    expect(g[ref[0]].inputs.image).toBe('linnea.png')
+    expect(danglingLinks(g)).toEqual([])
+  })
+  it("the task's picture is the person whatever role was stored", () => {
+    expect(h3EditPictures(job({ editPictureRoles: ['outfit'] }))).toEqual([{ file: 'linnea.png', role: 'character' }])
+  })
+  // Owner 2026-11-30 (Plan 1's measurement: face vs the picture 0.30–0.36 → 0.64–0.66 walk, 0.58–0.64 → 0.71–0.75 talk):
+  // Swap person always runs the face swap afterwards once its picture is checked for a face, a stale "off" included.
+  it('always swaps the face afterwards once the picture has a face', () => {
+    expect(nodeOf(wf({ editFaceChecked: 'linnea.png' }), 'RaccoonVideoFaceSwap')).toBeDefined()
+    expect(nodeOf(wf({ editFaceChecked: 'linnea.png', editSwapFace: false }), 'RaccoonVideoFaceSwap')).toBeDefined()
+    expect(nodeOf(wf(), 'RaccoonVideoFaceSwap')).toBeUndefined()
+  })
+  it("an empty description falls back to the picture's note", () => {
+    expect(h3EditPrompt(job({ prompt: '', editPictureNotes: ['man, short dark hair'] }))).toContain('<Subject 1> is the man, short dark hair shown in <Picture 1>')
+  })
+})
+
+// Part 3 (spec 2026-11-30): a plain pass with the picture pinned and only the sound sampled (the round of 2026-11-29's
+// soundOnlyGraph, 6/6 picture bit-exact), the new sound then put on the ORIGINAL file by RaccoonMuxSound.
+describe('New sound', () => {
+  const SRC = 'video/MinimaxH3/2026-09-06/walk.mp4 [output]'
+  const job = (over: Partial<VideoGenerationParams> = {}) => base({
+    mode: 'edit', editVideoTask: 'new-sound', prompt: 'heavy rain on the car', editMusic: 'upbeat city pop', editSource: SRC,
+    editSourceWidth: 608, editSourceHeight: 1056, editSourceFrames: 124, editSourceHasAudio: true, h3Checkpoint: 'prism', ...over,
+  })
+  const wf = (over: Partial<VideoGenerationParams> = {}) =>
+    minimaxH3Workflow.buildPrompt(job(over)) as unknown as Record<string, ComfyUIPromptNode>
+  const of = (g: Record<string, ComfyUIPromptNode>, cls: string) => Object.entries(g).filter(([, n]) => n.class_type === cls)
+
+  it('samples only the sound', () => {
+    const g = wf()
+    expect(of(g, 'MiniMaxH3AddGuide')).toHaveLength(0)
+    const editFiles = Object.values(H3_EDIT).map((k) => k.lora)
+    expect(Object.values(g).some((n) => n.class_type === 'LoraLoaderModelOnly' && editFiles.includes(n.inputs.lora_name as never))).toBe(false)
+    const [pinId, pin] = of(g, 'RaccoonH3MaskedRegion')[0]
+    expect(g[(pin.inputs.mask as [string, number])[0]]).toMatchObject({ class_type: 'SolidMask', inputs: { value: 0 } })
+    expect(g[(pin.inputs.images as [string, number])[0]].class_type).toBe('VHS_LoadVideo')
+    expect(nodeOf(g, 'SamplerCustomAdvanced')!.inputs.latent_image).toEqual([pinId, 0])
+    const cond = nodeOf(g, 'MiniMaxH3ImageToVideo')!
+    const size = h3EditSize(job())!
+    expect(cond.inputs).toMatchObject({ length: 124, width: size.w, height: size.h })
+    expect(cond.inputs.prompt).toBe('overall_soundscape: heavy rain on the car\nnon_diegetic_music: upbeat city pop')
+    expect(danglingLinks(g)).toEqual([])
+  })
+  it('never reads Follow: Loosely builds the same graph (Plan 1 review: the grid offers it under Loosely)', () => {
+    expect(wf({ editFollow: 'loose' })).toEqual(wf({ editFollow: 'exact' }))
+  })
+  it('puts the sound on the original file', () => {
+    const g = wf()
+    expect(of(g, 'SaveVideo')).toHaveLength(0)
+    expect(of(g, 'CreateVideo')).toHaveLength(0)
+    expect(of(g, 'VAEDecode')).toHaveLength(0)
+    const [, mux] = of(g, 'RaccoonMuxSound')[0]
+    expect(mux.inputs).toMatchObject({ clip: SRC, mode: 'replace', keep: 0.7 })
+    expect(g[(mux.inputs.audio as [string, number])[0]].class_type).toBe('VAEDecodeAudio')
+    expect(mux.inputs.filename_prefix).toBe(nodeOf(build(), 'SaveVideo')!.inputs.filename_prefix)
+  })
+  it("Add keeps the original at the slider's volume", () => {
+    expect(of(wf({ editSoundMix: 'add', editSoundKeep: 0.4 }), 'RaccoonMuxSound')[0][1].inputs).toMatchObject({ mode: 'add', keep: 0.4 })
+  })
+  it('falls back to Replace when the clip has no sound', () => {
+    expect(of(wf({ editSoundMix: 'add', editSourceHasAudio: false }), 'RaccoonMuxSound')[0][1].inputs.mode).toBe('replace')
+  })
+  it('pads the picture to the frame grid', () => {
+    const g = wf({ editSourceFrames: 120 })
+    expect(nodeOf(g, 'MiniMaxH3ImageToVideo')!.inputs.length).toBe(124)
+    expect(nodeOf(g, 'VHS_LoadVideo')!.inputs.frame_load_cap).toBe(120)
+    expect(of(g, 'RepeatImageBatch')[0][1].inputs.amount).toBe(4)
+    const batch = of(g, 'ImageBatch')[0][1]
+    expect(of(g, 'RaccoonH3MaskedRegion')[0][1].inputs.images).toEqual([of(g, 'ImageBatch')[0][0], 0])
+    expect(g[(batch.inputs.image1 as [string, number])[0]].class_type).toBe('VHS_LoadVideo')
+    expect(of(wf(), 'RepeatImageBatch')).toHaveLength(0)
+  })
+  it('caps the render at 362 frames', () => {
+    const g = wf({ editSourceFrames: 372 })
+    expect(nodeOf(g, 'MiniMaxH3ImageToVideo')!.inputs.length).toBe(362)
+    expect(nodeOf(g, 'VHS_LoadVideo')!.inputs.frame_load_cap).toBe(362)
+  })
+  it('renders in one part', () => {
+    expect(h3EditPlan(job())).toEqual([expect.objectContaining({ frames: 124 })])
+    expect(h3EditPlan(job({ editSourceFrames: 372 }))).toHaveLength(1)
+  })
+})
+
+describe('RefMod (spec 2026-12-05)', () => {
+  type Wf = Record<string, ComfyUIPromptNode>
+  const of = (wf: Wf, cls: string) => Object.entries(wf).filter(([, n]) => n.class_type === cls)
+  const consumersOf = (wf: Wf, id: string) =>
+    Object.values(wf).flatMap((n) => Object.entries(n.inputs).filter(([, v]) => Array.isArray(v) && v[0] === id && v[1] === 0))
+  const kf = (image: string) => ({ image, width: 832, height: 1216 })
+
+  it('leaves every graph as it was when no RefMod is picked', () => {
+    for (const over of [{}, { mode: 'i2v' as const, inputImage: 'a.png' }, { mode: 'ref2v' as const, refImages: ['r.png'] }]) {
+      expect(build({ ...over, refMod: undefined })).toEqual(build(over))
+      expect(build({ ...over, refMod: '' })).toEqual(build(over))
+    }
+  })
+
+  it('names the video VAE the H3 graph loads', () => {
+    expect(of(build(), 'VAELoader').map(([, n]) => n.inputs.vae_name)).toContain(H3_VIDEO_VAE)
+  })
+
+  it('routes Image to Video through reference mode, the picture as the start keyframe', () => {
+    const p = base({ mode: 'i2v', inputImage: 'a.png', inputImageWidth: 832, inputImageHeight: 1216, refMod: 'anna' })
+    const r = h3RefModRoute(p)
+    expect(r.mode).toBe('ref2v')
+    expect(r.inputImage).toBeUndefined()
+    expect(r.keyframes).toEqual({ start: kf('a.png') })
+    expect(build(p)).toEqual(build({ ...p, mode: 'ref2v', inputImage: undefined, keyframes: { start: kf('a.png') } }))
+  })
+
+  it('routes First/Last with both keyframes and Text with none', () => {
+    const fl = h3RefModRoute(base({ mode: 'i2v', inputImage: 'a.png', endImage: 'b.png', inputImageWidth: 832, inputImageHeight: 1216, endImageWidth: 832, endImageHeight: 1216, refMod: 'anna' }))
+    expect(fl.keyframes).toEqual({ start: kf('a.png'), end: kf('b.png') })
+    const t = h3RefModRoute(base({ refMod: 'anna' }))
+    expect(t.mode).toBe('ref2v')
+    expect(t.keyframes).toBeUndefined()
+  })
+
+  it('drops references and keyframes left over from reference mode when routing', () => {
+    const r = h3RefModRoute(base({ mode: 'i2v', inputImage: 'a.png', refMod: 'anna', refImages: ['old.png'], refImageRoles: ['face'], refVideos: ['v.mp4'], refAudios: ['s.wav'], keyframes: { middle: kf('m.png') } }))
+    expect(r.refImages).toBeUndefined()
+    expect(r.refImageRoles).toBeUndefined()
+    expect(r.refVideos).toBeUndefined()
+    expect(r.refAudios).toBeUndefined()
+    expect(r.keyframes).toEqual({ start: { image: 'a.png', width: undefined, height: undefined } })
+  })
+
+  it('keeps reference mode, Edit and a continuation as they are, apart from the mode', () => {
+    const ref = base({ mode: 'ref2v', refImages: ['r.png'], keyframes: { end: kf('e.png') }, refMod: 'anna' })
+    expect(h3RefModRoute(ref)).toBe(ref)
+    const ed = base({ mode: 'edit', refMod: 'anna' })
+    expect(h3RefModRoute(ed)).toBe(ed)
+    const cont = h3RefModRoute(base({ continueFrom: 'clip.mp4', inputImage: 'stale.png', refMod: 'anna' }))
+    expect(cont.mode).toBe('ref2v')
+    expect(cont.continueFrom).toBe('clip.mp4')
+    expect(cont.keyframes).toBeUndefined()
+  })
+
+  it('puts the Apply node between the conditioning and everything that read it', () => {
+    const before = build({ mode: 'i2v', inputImage: 'a.png', refMod: undefined })
+    const wf = build({ mode: 'i2v', inputImage: 'a.png', refMod: 'anna' })
+    const [[condId]] = of(wf, 'MiniMaxH3ReferenceToVideo')
+    const applies = of(wf, 'RaccoonH3RefModApply')
+    expect(applies).toHaveLength(1)
+    const [applyId, apply] = applies[0]
+    expect(apply.inputs).toEqual({ conditioning: [condId, 0], refmod: 'anna' })
+    expect(consumersOf(wf, condId)).toEqual([['conditioning', [condId, 0]]])
+    expect(consumersOf(wf, applyId).length).toBeGreaterThan(0)
+    expect(of(wf, 'MiniMaxH3AddGuide').length).toBe(1)
+    expect(of(before, 'RaccoonH3RefModApply')).toHaveLength(0)
+    expect(danglingLinks(wf)).toEqual([])
+  })
+
+  it('applies it to every part of a long edit', () => {
+    const wf = build({
+      mode: 'edit', prompt: 'Change her blazer into a red leather jacket', editSource: 'cafe.mp4', editKind: 'vfx',
+      editSourceWidth: 608, editSourceHeight: 1056, editSourceFrames: 362, editSourceHasAudio: true, vramMode: 'medium',
+      filmGrain: false, refMod: 'anna',
+    })
+    const conds = of(wf, 'MiniMaxH3ReferenceToVideo').map(([id]) => id)
+    expect(conds.length).toBeGreaterThan(1)
+    const applied = of(wf, 'RaccoonH3RefModApply').map(([, n]) => (n.inputs.conditioning as [string, number])[0])
+    expect(applied.sort()).toEqual([...conds].sort())
+    expect(danglingLinks(wf)).toEqual([])
+  })
+
+  it("takes no RefMod in Edit's new sound or Viggle follow-frame", () => {
+    const SRC = { mode: 'edit' as const, editSource: 'cafe.mp4', editSourceWidth: 864, editSourceHeight: 480, editSourceFrames: 124, editSourceHasAudio: true, refMod: 'anna' }
+    expect(h3RefModActive(base({ ...SRC, editVideoTask: 'new-sound' }))).toBe(false)
+    expect(h3RefModActive(base({ ...SRC, editVideoTask: 'follow-frame', editEngine: 'viggle' }))).toBe(false)
+    expect(h3RefModActive(base({ ...SRC, editVideoTask: 'change', editKind: 'vfx' }))).toBe(true)
+    expect(h3RefModActive(base({ refMod: '' }))).toBe(false)
+    expect(of(build({ ...SRC, editVideoTask: 'new-sound', prompt: 'rain' }), 'RaccoonH3RefModApply')).toHaveLength(0)
+  })
+})
+
+describe('RefMod in Edit planning', () => {
+  // 192 frames is one part at 627 cells, and two once a 4k-token RefMod rides along.
+  const p = { mode: 'edit' as const, editSourceWidth: 608, editSourceHeight: 1056, editSourceFrames: 192, vramMode: 'medium' as const }
+  it('counts the RefMod tokens as pictures, so long edits split into shorter parts', () => {
+    expect(h3EditPlan({ ...p, refMod: 'anna', refModTokens: 4096 })).toEqual(planEditChunks(192, 627, 'seamless', Math.ceil(4096 / 627)))
+    expect(h3EditPlan({ ...p, refMod: 'anna', refModTokens: 4096 })!.length).toBeGreaterThan(h3EditPlan(p)!.length)
+  })
+  it('ignores tokens without a RefMod that reaches the render', () => {
+    expect(h3EditPlan({ ...p, refModTokens: 4096 })).toEqual(h3EditPlan(p))
   })
 })

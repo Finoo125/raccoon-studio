@@ -115,6 +115,8 @@ export function continuationPrefill(video: GalleryImage, huntCount = 0, source?:
         ? {
             refImages: source.refImages, refImageRoles: source.refImageRoles,
             refVideos: source.refVideos, refAudios: source.refAudios, refHiFi: source.refHiFi,
+            // A sound keeps its job, but an exact line is not spoken again: the next link keeps it as the voice.
+            refAudioRoles: source.refAudioRoles?.map((r) => (r ? { kind: 'voice' as const } : r)),
             // The same model across a chain — and a remounted form on a pick
             // that cannot serve reference mode would drop ref2v right after
             // this prefill, taking the references with it.
@@ -155,14 +157,20 @@ export function continuationPrefill(video: GalleryImage, huntCount = 0, source?:
  * blanked so the form's probe reads this clip, not the last one.
  */
 export function editVideoPrefill(video: GalleryImage): StudioPrefill {
+  return editVideoPrefillFor(`${clipOutputPath(video)} [output]`)
+}
+
+/** The same for a clip Edit Video reads by its source (`<path> [output]`); `videoEditing` for Edit with AI. */
+export function editVideoPrefillFor(editSource: string, videoEditing?: StudioPrefill['videoEditing']): StudioPrefill {
   return {
+    ...(videoEditing ? { videoEditing } : {}),
     workflowId: minimaxH3Workflow.id,
     params: {
       videoModel: minimaxH3Workflow.id,
       mode: 'edit',
-      editSource: `${clipOutputPath(video)} [output]`,
+      editSource,
       editSourceWidth: undefined, editSourceHeight: undefined,
-      editSourceFrames: undefined, editSourceHasAudio: undefined,
+      editSourceFrames: undefined, editSourceHasAudio: undefined, editSourceFps: undefined,
       // A first frame belongs to the clip it was cut from, not to this one.
       editFirstFrame: undefined,
       prompt: '',

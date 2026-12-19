@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { missingFiles, missingFilesMessage, nodeErrorsOf } from './missing-file'
+import { goneRefModMessage, missingFiles, missingFilesMessage, nodeErrorsOf } from './missing-file'
 
 const notInList = (input: string, value: unknown) => ({
   type: 'value_not_in_list', message: 'Value not in list',
@@ -30,6 +30,16 @@ describe('missingFilesMessage', () => {
   it('counts several files', () => {
     expect(missingFilesMessage(['a.safetensors', 'b.safetensors']))
       .toBe('2 model files aren\'t downloaded: a.safetensors, b.safetensors. Download them on the Models page, or open Start here.')
+  })
+})
+
+describe('goneRefModMessage', () => {
+  it('names a RefMod that is no longer saved (B-23: raw JSON before)', () => {
+    expect(goneRefModMessage({ 104: { class_type: 'RaccoonH3RefModApply', errors: [notInList('refmod', 'LenaRM')] } }))
+      .toBe('RefMod "LenaRM" is no longer saved. Reload the page and pick another under Render → RefMod, or create it again under Tools.')
+  })
+  it('is null for any other rejection', () => {
+    expect(goneRefModMessage({ 3: { errors: [notInList('sampler_name', 'euler_x')] } })).toBeNull()
   })
 })
 

@@ -2,6 +2,23 @@ import { describe, it, expect } from 'vitest'
 import { resolveOutputMedia, resolveInterimVideo } from './output-media'
 
 describe('resolveOutputMedia', () => {
+  it('reports SaveAudio output as audio', () => {
+    const res = resolveOutputMedia({
+      audio: [{ filename: 'x_00001_.flac', subfolder: 'audio/GenerateAudio/2026-12-01', type: 'output' }],
+    })
+    expect(res).toEqual({
+      urls: ['/api/comfyui/view?filename=x_00001_.flac&subfolder=audio%2FGenerateAudio%2F2026-12-01&type=output'],
+      isVideo: false,
+      isAudio: true,
+    })
+  })
+
+  it('ignores a temp audio preview', () => {
+    const res = resolveOutputMedia({ audio: [{ filename: 'p.flac', subfolder: '', type: 'temp' }] })
+    expect(res.urls).toEqual([])
+    expect(res.isAudio).toBe(false)
+  })
+
   it('builds view URLs from image outputs and reports them as images', () => {
     const res = resolveOutputMedia({
       images: [{ filename: 'a.png', subfolder: 'sub', type: 'output' }],
@@ -54,8 +71,8 @@ describe('resolveOutputMedia', () => {
   })
 
   it('returns no urls for an empty/absent output', () => {
-    expect(resolveOutputMedia(undefined)).toEqual({ urls: [], isVideo: false })
-    expect(resolveOutputMedia({})).toEqual({ urls: [], isVideo: false })
+    expect(resolveOutputMedia(undefined)).toEqual({ urls: [], isVideo: false, isAudio: false })
+    expect(resolveOutputMedia({})).toEqual({ urls: [], isVideo: false, isAudio: false })
   })
 
   it('ignores temp previews and keeps only saved output media', () => {
@@ -69,13 +86,14 @@ describe('resolveOutputMedia', () => {
     expect(res).toEqual({
       urls: ['/api/comfyui/view?filename=final.mp4&subfolder=&type=output'],
       isVideo: true,
+      isAudio: false,
     })
   })
 
   it('treats a temp-only output as empty (nothing saved yet)', () => {
     expect(
       resolveOutputMedia({ images: [{ filename: 'p.png', subfolder: '', type: 'temp' }] }),
-    ).toEqual({ urls: [], isVideo: false })
+    ).toEqual({ urls: [], isVideo: false, isAudio: false })
   })
 })
 

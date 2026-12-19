@@ -206,7 +206,7 @@ export default function FaceModelBuilder() {
  * success, throws on an error status or timeout. The build is quick (no
  * diffusion), so a short poll budget is plenty.
  */
-async function waitForCompletion(promptId: string, timeoutMs = 120_000): Promise<void> {
+export async function waitForCompletion(promptId: string, timeoutMs = 120_000, what = 'face model'): Promise<void> {
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
     await new Promise((r) => setTimeout(r, 1000))
@@ -221,8 +221,8 @@ async function waitForCompletion(promptId: string, timeoutMs = 120_000): Promise
       /* transient — keep polling */
     }
     if (!entry?.status) continue
-    if (entry.status.status_str === 'error') throw new Error('ComfyUI reported an error building the model')
+    if (entry.status.status_str === 'error') throw new Error(`ComfyUI reported an error building the ${what}`)
     if (entry.status.completed) return
   }
-  throw new Error('Timed out waiting for the face model to build')
+  throw new Error(`Timed out waiting for the ${what} to build`)
 }

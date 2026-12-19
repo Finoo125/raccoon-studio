@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { Undo2, Redo2, RotateCcw, ChevronDown, Save, Wand2, Images, Film, Loader2 } from 'lucide-react'
+import { Undo2, Redo2, RotateCcw, ChevronDown, Save, Wand2, Images, Film, Loader2, ArrowLeft } from 'lucide-react'
+import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { usePhotoEditStore } from '@/lib/photo-edit/store'
 import { renderToCanvas } from '@/lib/photo-edit/pipeline'
@@ -10,6 +11,7 @@ import { useSendToVideo, type SendToVideoTarget } from '@/lib/generation/useSend
 import SendToVideoDialog from '@/components/generation/SendToVideoDialog'
 import SimpleAdvancedSwitch from '@/components/SimpleAdvancedSwitch'
 import { GuideChip } from '@/components/GuideLink'
+import { MediaControls } from '@/components/MediaBar'
 import { Button } from '@/components/ui/button'
 import {
   Popover,
@@ -42,6 +44,11 @@ export default function TopBar() {
   const setSaving = usePhotoEditStore((s) => s.setSaving)
   const mergeAdjustments = usePhotoEditStore((s) => s.mergeAdjustments)
   const openPicker = usePhotoEditStore((s) => s.openPicker)
+  const project = usePhotoEditStore((s) => s.project)
+  const projectSave = usePhotoEditStore((s) => s.projectSave)
+  const closeEditor = usePhotoEditStore((s) => s.closeEditor)
+  const router = useRouter()
+  const [leaveTo, setLeaveTo] = useState<'picker' | 'start'>('picker')
 
   const { sendToVideo, busy: videoBusy } = useSendToVideo()
   const [format, setFormat] = useState<Format>('png')
@@ -110,13 +117,22 @@ export default function TopBar() {
     void performSave('overwrite')
   }
 
-  // Switching discards unsaved edits, so confirm first when any exist.
-  const handleSwitch = () => {
-    if (canUndo) {
+  const leave = (to: 'picker' | 'start') => {
+    if (to === 'picker') { openPicker(); return }
+    closeEditor()
+    router.push('/photo-editing')
+  }
+  // Leaving a quick edit discards it, so confirm first when there are edits. A project is saved as you go.
+  const handleLeave = (to: 'picker' | 'start') => {
+    if (canUndo && !project) {
+      setLeaveTo(to)
       setConfirmSwitchOpen(true)
     } else {
-      openPicker()
+      leave(to)
     }
+  }
+  const handleSwitch = () => {
+    handleLeave('picker')
   }
 
   // Sends the edited canvas straight to the video tab — the edits ride along
@@ -154,23 +170,39 @@ export default function TopBar() {
 
   return (
     <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-card/40 px-3">
-      {/* Filename */}
-      <span className="min-w-0 truncate text-xs font-medium text-foreground">
-        {filename}
-      </span>
+      <Button variant="ghost" size="icon-sm" onClick={() => handleLeave('start')}
+        title={project ? 'All photo projects' : 'Back to the start page'} aria-label={project ? 'All photo projects' : 'Back to the start page'}>
+        <ArrowLeft className="h-3.5 w-3.5" />
+      </Button>
+      {project ? (
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="truncate text-xs font-semibold text-foreground">{project.name}</span>
+          <span className={cn('text-[11px]', projectSave === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>
+            {projectSave === 'saving' ? 'Saving…' : projectSave === 'failed' ? 'Not saved' : 'Saved'}
+          </span>
+        </span>
+      ) : (
+        <span className="min-w-0 truncate text-xs font-medium text-foreground">
+          {filename}
+        </span>
+      )}
 
       {/* Switch image */}
-      <Button
-        variant="ghost"
-        size="sm"
-        title="Switch to another image from the gallery"
-        disabled={!source}
-        onClick={handleSwitch}
-      >
-        <Images className="h-3.5 w-3.5" />
-        Switch image
-      </Button>
+      {!project && (
+        <Button
+          variant="ghost"
+          size="sm"
+          title="Switch to another image from the gallery"
+          disabled={!source}
+          onClick={handleSwitch}
+        >
+          <Images className="h-3.5 w-3.5" />
+          Switch image
+        </Button>
+      )}
 
+      <div className="flex-1" />
+      <MediaControls current="photo" compact />
       <div className="flex-1" />
 
       <GuideChip slug="photo-editing" />
@@ -337,7 +369,7 @@ export default function TopBar() {
       <Dialog open={confirmSwitchOpen} onOpenChange={setConfirmSwitchOpen}>
         <DialogContent showCloseButton={false}>
           <DialogHeader>
-            <DialogTitle>Switch image?</DialogTitle>
+            <DialogTitle>{leaveTo === 'picker' ? 'Switch image?' : 'Close this picture?'}</DialogTitle>
             <DialogDescription>
               Your unsaved edits to <strong>{filename}</strong> will be discarded.
             </DialogDescription>
@@ -350,10 +382,10 @@ export default function TopBar() {
               variant="destructive"
               onClick={() => {
                 setConfirmSwitchOpen(false)
-                openPicker()
+                leave(leaveTo)
               }}
             >
-              Switch image
+              {leaveTo === 'picker' ? 'Switch image' : 'Close picture'}
             </Button>
           </DialogFooter>
         </DialogContent>

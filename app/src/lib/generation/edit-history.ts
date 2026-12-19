@@ -1,5 +1,6 @@
 'use client'
 
+import { embedKey } from '@/lib/embed'
 import { create } from 'zustand'
 import { v4 as uuidv4 } from 'uuid'
 import type { Pad } from '@/lib/workflows/edit-tasks'
@@ -9,8 +10,10 @@ import type { Pad } from '@/lib/workflows/edit-tasks'
  * picture 1 of the edit form (spec 2026-11-24 part 1), so keeping a result makes
  * it the picture to edit. Steps are only ever appended (an edit from an older
  * step lands at the end), capped at HISTORY_CAP, stored per browser.
+ * Edit Video keeps its own History of clips the same way (its own key and store).
  */
 export const EDIT_HISTORY_KEY = 'raccoon-studio:edit-history'
+export const EDIT_VIDEO_HISTORY_KEY = 'raccoon-studio:edit-video-history'
 export const HISTORY_CAP = 50
 
 export interface EditStep {
@@ -24,21 +27,31 @@ export interface EditStep {
   jobId?: string
   /** Expand / New shape's border, so Before / After places the parent inside it after the job is gone. */
   pad?: Pad
+  /** Seconds: a Cut step's start inside its parent, so Before / After shows the same moment. */
+  startInParent?: number
 }
 
 export interface EditHistory {
   steps: EditStep[]
   currentId: string | null
+  /**
+   * Edit Video only: the Video Editing clip this History's clip came from (Edit with AI). While set, a result can be
+   * put back there. On the History, not a step: the step cap drops old steps.
+   */
+  videoEditing?: VideoEditingHandle
 }
+
+/** Which project and clip an Edit with AI round trip belongs to. */
+export interface VideoEditingHandle { projectId: string; clipId: string }
 
 export const EMPTY_HISTORY: EditHistory = { steps: [], currentId: null }
 
-export function startHistory(file: string, id: string): EditHistory {
-  return { steps: [{ id, file, label: 'Original' }], currentId: id }
+export function startHistory(file: string, id: string, videoEditing?: VideoEditingHandle): EditHistory {
+  return { steps: [{ id, file, label: 'Original' }], currentId: id, ...(videoEditing ? { videoEditing } : {}) }
 }
 
 export function appendSteps(h: EditHistory, steps: EditStep[], currentId: string): EditHistory {
-  return { steps: [...h.steps, ...steps].slice(-HISTORY_CAP), currentId }
+  return { ...h, steps: [...h.steps, ...steps].slice(-HISTORY_CAP), currentId }
 }
 
 export function goTo(h: EditHistory, id: string): EditHistory {
@@ -117,31 +130,35 @@ interface EditHistoryState {
   /** The History a new or removed picture 1 replaced, until Undo or the next replace (this session only). */
   previous: EditHistory | null
   hydrate(): void
-  start(file: string): void
+  /** A new History from this clip; `videoEditing` when it came from Video Editing (Edit with AI), else none. */
+  start(file: string, videoEditing?: VideoEditingHandle): void
+  /** The round trip's handle on the History as it is (the clip it came with was already the current step). */
+  setVideoEditing(handle: VideoEditingHandle | undefined): void
   clear(): void
   goTo(id: string): void
   back(): void
   forward(): void
-  keep(entries: { jobId: string; file: string; label: string; pad?: Pad }[], fromFile: string, currentJobId: string): void
+  keep(entries: { jobId: string; file: string; label: string; pad?: Pad; startInParent?: number }[], fromFile: string, currentJobId: string): void
   dismiss(groupId: string): void
   requestTryMore(request: { seed: number; versions: number }): void
   tryMoreDone(): void
   restorePrevious(): void
   /** A picture from Recent edits becomes the next step: made from `fromFile` when this History has it. */
-  continueWith(file: string, label: string, fromFile?: string, pad?: Pad): void
+  continueWith(file: string, label: string, fromFile?: string, pad?: Pad, startInParent?: number): void
 }
 
-function save(history: EditHistory) {
+function save(key: string, history: EditHistory) {
   try {
-    localStorage.setItem(EDIT_HISTORY_KEY, JSON.stringify(history))
+    // Film Studio's frame keeps its own History (lib/embed.ts).
+    localStorage.setItem(embedKey(key), JSON.stringify(history))
   } catch {
     /* quota, unavailable or server — non-fatal */
   }
 }
 
-function load(): EditHistory {
+function load(key: string): EditHistory {
   try {
-    const raw = localStorage.getItem(EDIT_HISTORY_KEY)
+    const raw = localStorage.getItem(embedKey(key))
     const h = raw ? (JSON.parse(raw) as EditHistory) : null
     return h && Array.isArray(h.steps) ? h : EMPTY_HISTORY
   } catch {
@@ -149,9 +166,10 @@ function load(): EditHistory {
   }
 }
 
-export const useEditHistory = create<EditHistoryState>((set, get) => {
+/** One History store, saved under `key`: Edit Image's pictures, Edit Video's clips. */
+export const createEditHistoryStore = (key: string) => create<EditHistoryState>((set, get) => {
   const update = (history: EditHistory) => {
-    save(history)
+    save(key, history)
     set({ history })
   }
   return {
@@ -161,11 +179,15 @@ export const useEditHistory = create<EditHistoryState>((set, get) => {
     tryMore: null,
     previous: null,
     hydrate: () => {
-      if (!get().hydrated) set({ history: load(), hydrated: true })
+      if (!get().hydrated) set({ history: load(key), hydrated: true })
     },
-    start: (file) => {
+    start: (file, videoEditing) => {
       set({ previous: get().history })
-      update(startHistory(file, uuidv4()))
+      update(startHistory(file, uuidv4(), videoEditing))
+    },
+    setVideoEditing: (handle) => {
+      const { videoEditing: _old, ...rest } = get().history
+      update(handle ? { ...rest, videoEditing: handle } : rest)
     },
     clear: () => {
       set({ previous: get().history })
@@ -187,20 +209,29 @@ export const useEditHistory = create<EditHistoryState>((set, get) => {
       if (!parentId) return
       const steps = entries
         .filter((e) => !h.steps.some((s) => s.jobId === e.jobId))
-        .map((e) => ({ id: uuidv4(), file: e.file, label: e.label, parentId, jobId: e.jobId, ...(e.pad ? { pad: e.pad } : {}) }))
+        .map((e) => ({
+          id: uuidv4(), file: e.file, label: e.label, parentId, jobId: e.jobId,
+          ...(e.pad ? { pad: e.pad } : {}), ...(e.startInParent !== undefined ? { startInParent: e.startInParent } : {}),
+        }))
       const current = steps.find((s) => s.jobId === currentJobId) ?? steps[steps.length - 1]
       if (current) update(appendSteps(h, steps, current.id))
     },
-    continueWith: (file, label, fromFile, pad) => {
+    continueWith: (file, label, fromFile, pad, startInParent) => {
       const h = get().history
       if (!h.currentId) return update(startHistory(file, uuidv4()))
       const from = fromFile ? stepForFile(h, fromFile) : undefined
       const id = uuidv4()
-      // The border was made around `fromFile`: hung on another step, it would place that one wrongly.
-      update(appendSteps(h, [{ id, file, label, parentId: from?.id ?? h.currentId, ...(pad && from ? { pad } : {}) }], id))
+      // The border (and a cut's start) was measured on `fromFile`: hung on another step, it would place that one wrongly.
+      update(appendSteps(h, [{
+        id, file, label, parentId: from?.id ?? h.currentId,
+        ...(pad && from ? { pad } : {}), ...(startInParent !== undefined && from ? { startInParent } : {}),
+      }], id))
     },
     dismiss: (groupId) => set((s) => ({ dismissed: [...s.dismissed, groupId] })),
     requestTryMore: (tryMore) => set({ tryMore }),
     tryMoreDone: () => set({ tryMore: null }),
   }
 })
+
+export const useEditHistory = createEditHistoryStore(EDIT_HISTORY_KEY)
+export const useEditVideoHistory = createEditHistoryStore(EDIT_VIDEO_HISTORY_KEY)

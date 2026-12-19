@@ -202,6 +202,23 @@ spinner_stop() {
 }
 
 # Run a command with spinner (skipped entirely in dry-run)
+# Stop THIS install's web app before its packages and its build are replaced under
+# it. By working folder, not by port: another program may sit on 3000. The old
+# process would also keep serving the old version until somebody restarted it.
+stop_own_app() {
+  [ "$DRY_RUN" = 1 ] && return 0
+  local p cwd exe app stopped=0
+  app="$(cd "$APP_DIR" && pwd -P)"   # /proc shows the real path, also when the install sits behind a symlink
+  for p in /proc/[0-9]*; do
+    cwd="$(readlink "$p/cwd" 2>/dev/null)" || continue
+    [ "$cwd" = "$app" ] || continue
+    exe="$(readlink "$p/exe" 2>/dev/null)" || continue
+    case "$exe" in */node|*/node\ *) if kill "${p#/proc/}" 2>/dev/null; then stopped=1; fi ;; esac
+  done
+  if [ "$stopped" = 1 ]; then warn "Raccoon Studio was running and has been stopped for the update - start it again afterwards."; fi
+  return 0
+}
+
 spin_run() {
   local msg="$1"; shift
   if [ "$DRY_RUN" = 1 ]; then _log "[DRY] $*"; return 0; fi
@@ -1258,6 +1275,8 @@ main() {
   copy_vendor_pack  "RaccoonVideoNodes"
   # RaccoonSwapNodes — pixel-boost face swap, vendored in the repo.
   copy_vendor_pack  "RaccoonSwapNodes"
+  # RaccoonAudioNodes — VoxCPM2 voices for Generate Audio, vendored in the repo.
+  copy_vendor_pack  "RaccoonAudioNodes"
   ok "LTX 2.3 video nodes ready"
 
   # Must come after every pack above — see install_onnxruntime for why order matters.
@@ -1266,6 +1285,7 @@ main() {
   # ── Step 11: App Node.js deps ────────────────────────────────────────────────
   step "Installing Raccoon Studio app dependencies"
   [ -f "$APP_DIR/package.json" ] || fail "app/package.json not found at $APP_DIR"
+  stop_own_app
   spin_run "Running npm install" npm install --prefix "$APP_DIR"
   ok "Node.js dependencies installed"
 
@@ -1281,6 +1301,17 @@ main() {
   if [ "$DRY_RUN" != 1 ] && [ -d "$SCRIPT_DIR/.git" ]; then
     git -C "$SCRIPT_DIR" checkout -- app/package-lock.json 2>/dev/null || true
     _log "[git] restored app/package-lock.json (keeps the Update button working)"
+  fi
+
+  # The production build (app/studio.mjs): pages open at once, ~0.3 GB RAM where dev
+  # mode takes ~4 GB. Never fatal: without a build the studio starts in dev mode.
+  # RunPod makes its own build in boot.sh.
+  if [ -z "${RACCOON_SKIP_BUILD:-}" ]; then
+    if spin_run "Building the app (a minute or two)" npm --prefix "$APP_DIR" run studio:build; then
+      ok "App built"
+    else
+      warn "The app could not be built - it still works, but pages open more slowly. Run the installer again to retry."
+    fi
   fi
 
   # ── Step 12: Start scripts + .env.local ──────────────────────────────────────
@@ -1302,7 +1333,7 @@ sleep 2
 echo "  → Starting Raccoon Studio web app..."
 echo "  → Open http://localhost:3000 in your browser"
 echo ""
-cd "$SCRIPT_DIR/app" && npm run dev
+cd "$SCRIPT_DIR/app" && npm run studio
 kill $CPID 2>/dev/null || true
 STARTALL
   chmod +x "$SCRIPT_DIR/start.sh"
@@ -1324,7 +1355,7 @@ fi
 nohup "$SCRIPT_DIR/start-comfyui.sh" > "$LOG_DIR/comfyui.log" 2>&1 &
 
 # Start Next.js app
-nohup bash -c "cd '$SCRIPT_DIR/app' && npm run dev" > "$LOG_DIR/app.log" 2>&1 &
+nohup bash -c "cd '$SCRIPT_DIR/app' && npm run studio" > "$LOG_DIR/app.log" 2>&1 &
 
 # Wait for the web app to be ready (up to 60s)
 TRIES=0

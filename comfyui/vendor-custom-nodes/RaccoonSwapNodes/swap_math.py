@@ -19,11 +19,21 @@ ARCFACE_128 = np.array([
     [0.61507734, 0.72034453],
 ], dtype=np.float32)
 
+# FFHQ's 512 template (facexlib's, as ReActor restores with), normalized: the
+# wider crop, hair and chin in, that GPEN was trained on.
+FFHQ_512 = np.array([
+    [192.98138, 239.94708],
+    [318.90277, 240.19360],
+    [256.63416, 314.01935],
+    [201.26117, 371.41043],
+    [313.08905, 371.15118],
+], dtype=np.float32) / 512
 
-def estimate_affine(landmark5, size):
-    """Similarity transform from the 5 face landmarks to the arcface template
-    scaled to `size`. Returns a 2x3 cv2 affine matrix."""
-    template = ARCFACE_128 * size
+
+def estimate_affine(landmark5, size, template=ARCFACE_128):
+    """Similarity transform from the 5 face landmarks to `template` (arcface by
+    default) scaled to `size`. Returns a 2x3 cv2 affine matrix, or None."""
+    template = template * size
     matrix, _ = cv2.estimateAffinePartial2D(
         landmark5, template, method=cv2.RANSAC, ransacReprojThreshold=100)
     return matrix
@@ -114,6 +124,41 @@ def gate_weights(risky):
     weight = 1 - np.clip(cv2.GaussianBlur(wide.astype(np.float32)[None], (0, 0), 2)[0] * 1.5, 0, 1)
     weight[wide] = 0
     return weight
+
+
+def gate_weights_fps(risky, fps, fade_s):
+    """`gate_weights` in seconds: hold 3/24 s either side of a risky frame, then
+    fade back over `fade_s` (sigma = fade_s * fps / 3 frames). At 24 fps and
+    0.25 s it is exactly `gate_weights`. A fade of 0 is the hold alone."""
+    risky = np.asarray(risky, dtype=np.float32)
+    if risky.size == 0:
+        return risky
+    hold = int(round(fps * 3 / 24))
+    wide = cv2.dilate(risky[None], np.ones((1, 2 * hold + 1), np.uint8))[0] > 0
+    sigma = fade_s * fps / 3
+    near = wide.astype(np.float32)
+    if sigma > 0:  # GaussianBlur raises on sigma 0
+        near = cv2.GaussianBlur(near[None], (0, 0), sigma)[0]
+    weight = 1 - np.clip(near * 1.5, 0, 1)
+    weight[wide] = 0
+    return weight
+
+
+def kept_runs(weights, reasons):
+    """Stretches where the swap is fully held off (weight 0), as inclusive
+    frame ranges named by their commonest reason (first seen wins a tie,
+    'absent' when no frame in the run has one)."""
+    runs, start, n = [], None, len(weights)
+    for i in range(n + 1):
+        held = i < n and weights[i] == 0
+        if held and start is None:
+            start = i
+        elif not held and start is not None:
+            seen = [r for r in reasons[start:i] if r]
+            runs.append({'start': start, 'end': i - 1,
+                         'reason': max(dict.fromkeys(seen), key=seen.count) if seen else 'absent'})
+            start = None
+    return runs
 
 
 def loose_crop(frame, bbox, scale=1.6, size=256):

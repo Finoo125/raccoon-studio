@@ -1,3 +1,4 @@
+import { guardedPost } from '@/lib/ai-writers/gpu-turn'
 import { NextRequest, NextResponse } from 'next/server'
 import { getComfyUIBase } from '@/lib/comfyui/server-state'
 import { selectGraph, samCheckpoint, type SelectPoint } from '@/lib/workflows/edit-select'
@@ -32,13 +33,13 @@ export async function POST(req: NextRequest) {
     const ckpt = samCheckpoint((info?.CheckpointLoaderSimple?.input?.required?.ckpt_name?.[0] as string[] | undefined) ?? [])
     if (!ckpt) return NextResponse.json({ error: 'Click to select needs a SAM 3 model', missing: 'sam3' }, { status: 409 })
 
-    const res = await fetch(`${base}/prompt`, {
+    const res = await guardedPost(`${base}/prompt`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt: selectGraph(input.image, ckpt, input.points), client_id: 'raccoon-select', front: true }),
     })
     const out = await res.json() as { prompt_id?: string; node_errors?: Record<string, unknown> }
     if (!res.ok || !out.prompt_id || Object.keys(out.node_errors ?? {}).length) {
-      return NextResponse.json({ error: 'ComfyUI refused the selection', detail: out }, { status: 502 })
+      return NextResponse.json({ error: typeof (out as { error?: unknown }).error === 'string' ? (out as { error: string }).error : 'ComfyUI refused the selection', detail: out }, { status: 502 })
     }
 
     const until = Date.now() + TIMEOUT_MS

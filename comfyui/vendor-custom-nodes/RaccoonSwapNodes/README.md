@@ -154,6 +154,7 @@ python tests/test_swapper.py     # onnx runner + embedding prep (skips w/o model
 python tests/test_analyzer.py    # SCRFD + arcface on a real image (skips w/o models)
 python tests/test_node.py        # image node error contracts (stubbed, no models)
 python tests/test_video_node.py  # matching, slot pairing, path sanitiser (stubbed)
+python tests/test_video_io.py    # clip read/write through ffmpeg: colour, rotation, frame rate, sound
 ```
 
 See `DEVELOPMENT.md` for the dev workflow inside Raccoon Studio.

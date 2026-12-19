@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { krea2TurboWorkflow, krea2RawWorkflow } from './krea2'
+import { getWorkflow } from './index'
 import type { GenerationParams } from '@/types/workflow'
 
 const base: GenerationParams = {
@@ -21,20 +22,34 @@ describe('krea2 variants', () => {
     expect(wf['k:sampler'].inputs.scheduler).toBe('simple')
   })
 
-  it('raw loads the base checkpoint and samples at 52 steps / cfg 4', () => {
+  it('raw loads the base checkpoint and samples at 28 steps / cfg 4.5 (Krea 3.5)', () => {
     const wf = krea2RawWorkflow.buildPrompt(base)
     expect(wf['k:unet'].inputs.unet_name).toBe('krea2_raw_fp8_scaled.safetensors')
-    expect(wf['k:sampler'].inputs.steps).toBe(52)
-    expect(wf['k:sampler'].inputs.cfg).toBe(4)
+    expect(wf['k:sampler'].inputs.steps).toBe(28)
+    expect(wf['k:sampler'].inputs.cfg).toBe(4.5)
   })
 
-  it('shares one text encoder and VAE, and never adds a shift node', () => {
+  it("raw samples its main pass on Krea's resolution shift; the refinement passes keep the model's 1.15", () => {
+    const wf = krea2RawWorkflow.buildPrompt({ ...base, upscale: true, detailer: true })
+    expect(wf['k:shift']).toEqual({
+      class_type: 'ModelSamplingFlux',
+      inputs: { model: ['k:loras', 0], max_shift: 0.90625, base_shift: 0.5, width: 832, height: 1216 },
+    })
+    expect(wf['k:sampler'].inputs.model).toEqual(['k:shift', 0])
+    expect(wf['hires:sample'].inputs.model).toEqual(['k:loras', 0])
+  })
+
+  it('turbo opens on the native 2 MP ladder with HiRes off; raw keeps 1 MP + HiRes', () => {
+    expect(krea2TurboWorkflow.defaultParams).toMatchObject({ width: 1248, height: 1824, upscale: false })
+    expect(krea2RawWorkflow.defaultParams).toMatchObject({ width: 832, height: 1216, upscale: true })
+  })
+
+  it('shares one text encoder and VAE, and Turbo adds no shift node', () => {
     const wf = krea2TurboWorkflow.buildPrompt(base)
     expect(wf['k:clip'].inputs.clip_name).toBe('qwen3vl_4b_fp8_scaled.safetensors')
     expect(wf['k:clip'].inputs.type).toBe('krea2')
     expect(wf['k:vae'].inputs.vae_name).toBe('qwen_image_vae.safetensors')
-    // Krea2's shift (1.15) lives in ComfyUI's own model config; a ModelSampling
-    // node here would double-apply it.
+    // Turbo was distilled at the fixed 1.15 ComfyUI's model config already holds.
     expect(Object.values(wf).some((n) => n.class_type.startsWith('ModelSampling'))).toBe(false)
   })
 
@@ -270,46 +285,6 @@ describe('krea2 built-in LoRAs', () => {
     expect(wf['krea2:builtin:0'].inputs.lora_name).toBe('Krea2_TextFusion_Refusal_Reduction.safetensors')
   })
 
-  // Kroma is the *alternative* to the refusal patch — the form never sends both
-  // — so it lands in slot 0 with the projector chained behind it, exactly where
-  // the refusal LoRA would have been.
-  it('applies Kroma model-only at full strength by default', () => {
-    const wf = krea2TurboWorkflow.buildPrompt({ ...base, krea2KromaLora: 'kroma-v0.1.safetensors' })
-    expect(wf['krea2:builtin:0'].class_type).toBe('LoraLoaderModelOnly')
-    expect(wf['krea2:builtin:0'].inputs.lora_name).toBe('kroma-v0.1.safetensors')
-    expect(wf['krea2:builtin:0'].inputs.strength_model).toBe(1)
-    expect(wf['k:loras'].inputs.model).toEqual(['krea2:builtin:0', 0])
-  })
-
-  it('honours a reduced Kroma strength', () => {
-    const wf = krea2TurboWorkflow.buildPrompt({
-      ...base,
-      krea2KromaLora: 'kroma-v0.1.safetensors',
-      krea2KromaStrength: 0.7,
-    })
-    expect(wf['krea2:builtin:0'].inputs.strength_model).toBe(0.7)
-  })
-
-  it('omits Kroma at strength 0', () => {
-    const wf = krea2TurboWorkflow.buildPrompt({
-      ...base,
-      krea2KromaLora: 'kroma-v0.1.safetensors',
-      krea2KromaStrength: 0,
-    })
-    expect(wf['krea2:builtin:0']).toBeUndefined()
-    expect(wf['k:loras'].inputs.model).toEqual(['k:unet', 0])
-  })
-
-  it('chains the projector behind Kroma', () => {
-    const wf = krea2TurboWorkflow.buildPrompt({
-      ...base,
-      krea2KromaLora: 'kroma-v0.1.safetensors',
-      krea2ProjectorLora: 'krea2_projector_scale.safetensors',
-      krea2ProjectorStrength: 0.05,
-    })
-    expect(wf['krea2:builtin:1'].inputs.lora_name).toBe('krea2_projector_scale.safetensors')
-    expect(wf['krea2:builtin:1'].inputs.model).toEqual(['krea2:builtin:0', 0])
-  })
 })
 
 describe('krea2 post-processing', () => {
@@ -326,12 +301,12 @@ describe('krea2 post-processing', () => {
   })
 
   it('reuses RAW native steps/cfg in the hires pass', () => {
-    // All 52 steps actually run — comfy/samplers.py:1420 builds int(52/0.15)=346
-    // sigmas and keeps the last 53 — they just span the tail 15% of the
+    // All 28 steps actually run — comfy/samplers.py:1420 builds int(28/0.15)=186
+    // sigmas and keeps the last 29 — they just span the tail 15% of the
     // schedule. There is no separate hires step budget to tune.
     const wf = krea2RawWorkflow.buildPrompt({ ...post, detailer: false })
-    expect(wf['hires:sample'].inputs.steps).toBe(52)
-    expect(wf['hires:sample'].inputs.cfg).toBe(4)
+    expect(wf['hires:sample'].inputs.steps).toBe(28)
+    expect(wf['hires:sample'].inputs.cfg).toBe(4.5)
   })
 
   // Regression: the refinement passes must never use a stochastic sampler.
@@ -400,5 +375,20 @@ describe('krea2 post-processing', () => {
     expect(wf['k:sampler'].inputs.latent_image).not.toEqual(['k:latent', 0])
     expect(wf['k:sampler'].inputs.denoise).toBe(0.65)
     expect(krea2TurboWorkflow.supportsImg2Img).toBe(true)
+  })
+  // Film Studio's realism A/B (2026-12-14): er_sde at denoise 0.2-0.3 laid a crackle over skin and background.
+  it('samples a low-denoise img2img with euler (er_sde invents texture there)', () => {
+    const wf = krea2TurboWorkflow.buildPrompt({ ...base, baseImage: 'src.png', editMode: 'img2img', denoise: 0.3 })
+    expect(wf['k:sampler'].inputs.sampler_name).toBe('euler')
+  })
+
+  it('keeps er_sde for an img2img that draws anew (denoise above 0.4)', () => {
+    const wf = krea2TurboWorkflow.buildPrompt({ ...base, baseImage: 'src.png', editMode: 'img2img', denoise: 0.65 })
+    expect(wf['k:sampler'].inputs.sampler_name).toBe('er_sde')
+  })
+
+  it('keeps the sampler Expert Mode names on a low-denoise img2img', () => {
+    const wf = getWorkflow('krea2-turbo')!.buildPrompt({ ...base, baseImage: 'src.png', editMode: 'img2img', denoise: 0.2, expertMode: true, sampler: 'dpmpp_2m' })
+    expect(wf['k:sampler'].inputs.sampler_name).toBe('dpmpp_2m')
   })
 })

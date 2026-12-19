@@ -5,6 +5,7 @@ import { editPictureLimit } from '@/lib/workflows/qwen21'
 import { TASK_INSTRUCTIONS, KEEP_THE_REST } from '@/lib/workflows/edit-tasks'
 import { KREA2_REFUSAL_LORA } from '@/lib/workflows/krea2'
 import { SDXL_FIX_VAE } from '@/lib/workflows/sdxl'
+import { KREA_POLISH_FILES } from '@/lib/workflows/krea-polish'
 import { fileInstalled } from '@/lib/models/installed'
 import { FILM_PATH } from './render-request'
 import type { LoraFamily } from '@/lib/models/lora-family'
@@ -20,6 +21,10 @@ export interface FilmImagePlan {
   dropped: FilmImageRef[]
   /** Expand the result to the film's shape (spec §5.2). The route drops it when picture 1 already has that shape. */
   followUp?: { task: 'expand'; aspect: number }
+  /** The Krea polish's words, on a Qwen engine only (Film Studio spec 2026-12-14-krea-polish-design.md): the route appends it. */
+  polish?: string
+  /** No film grain on it (POV films: a picture that is edited again): the route takes the node out. */
+  grain?: false
   /** The empty film-shaped canvas picture 1 is (`film/` in ComfyUI's input): the route puts it there before submitting. */
   canvas?: { file: string; width: number; height: number }
 }
@@ -82,6 +87,9 @@ const FIELDS: Record<string, Check> = {
   width: side,
   height: side,
   steps: intBetween(1, 150),
+  detailer: (v) => v === false,
+  grain: (v) => v === false,
+  polish: (v) => isObj(v) && exactKeys(v, ['words']) && typeof v.words === 'string' && v.words.trim().length > 0 && v.words.length <= 20_000,
   loras: (v) => Array.isArray(v) && v.length <= 4 && v.every((r) => isObj(r) && exactKeys(r, ['name', 'strength'])
     && typeof r.name === 'string' && r.name.length > 0 && r.name.length <= 260 && (r.strength === undefined || between(-2, 2)(r.strength))),
 }
@@ -91,6 +99,7 @@ const SAMPLED = FILM_IMAGE_TASKS.filter((t) => t !== 'face-from-card' && t !== '
 const ONLY: Record<string, FilmImageTask[]> = {
   mask: ['inpaint'], expand: ['expand'], faces: ['face-from-card'], facesLineage: ['face-from-card'],
   width: ['new', 'empty-place'], height: ['new', 'empty-place'], steps: SAMPLED, loras: SAMPLED,
+  detailer: ['change'], shape: ['new'], speed: ['new', 'empty-place'], polish: SAMPLED, grain: SAMPLED,
 }
 const NEEDS_PROMPT: FilmImageTask[] = ['new', 'change', 'empty-place', 'inpaint']
 const NO_SOURCE: FilmImageTask[] = ['new', 'empty-place']
@@ -195,55 +204,74 @@ function promptFor(task: FilmImageTask, detail: string): string {
  * graph ComfyUI reads from disk. `sourceSize` is the source picture's size, which
  * the route reads for an `expand` to an aspect.
  */
-export function filmImagePlan(
-  body: unknown,
-  ctx: {
-    vramGb: number | null; installed: Installed; sourceSize?: { width: number; height: number }
-    /** LoRA file → family (Raccoon's lora-arch scan); needed when the request names LoRAs. */
-    loraFamilies?: Record<string, LoraFamily | null>
-  },
-): FilmImagePlan | { error: string; missing?: string[] } {
-  if (!isObj(body)) return { error: 'The request must be a JSON object' }
+/** What is wrong with a film picture request on its own (no ComfyUI needed), or null. */
+export function filmImageRequestProblem(body: unknown): string | null {
+  if (!isObj(body)) return 'The request must be a JSON object'
   for (const [key, value] of Object.entries(body)) {
     const check = FIELDS[key]
-    if (!check) return { error: `Unknown field: ${key}` }
-    if (!check(value)) return { error: `Invalid ${key}` }
+    if (!check) return `Unknown field: ${key}`
+    if (!check(value)) return `Invalid ${key}`
   }
-  for (const key of ['task', 'seed']) if (body[key] === undefined) return { error: `Missing ${key}` }
+  for (const key of ['task', 'seed']) if (body[key] === undefined) return `Missing ${key}`
   const task = body.task as FilmImageTask
   const detail = ((body.prompt as string | undefined) ?? '').trim()
-  if ((body.width === undefined) !== (body.height === undefined)) return { error: 'width and height go together' }
-  if (body.width !== undefined && body.aspect !== undefined) return { error: 'Send aspect or width/height, not both' }
+  if ((body.width === undefined) !== (body.height === undefined)) return 'width and height go together'
+  if (body.width !== undefined && body.aspect !== undefined) return 'Send aspect or width/height, not both'
   for (const [key, tasks] of Object.entries(ONLY)) {
-    if (body[key] !== undefined && !tasks.includes(task)) return { error: `${key} is for ${tasks.join(', ')} only` }
+    if (body[key] !== undefined && !tasks.includes(task)) return `${key} is for ${tasks.join(', ')} only`
   }
-  if (NEEDS_PROMPT.includes(task) && !detail) return { error: 'Missing prompt' }
+  if (NEEDS_PROMPT.includes(task) && !detail) return 'Missing prompt'
   if (NO_SOURCE.includes(task) === (body.source !== undefined)) {
-    return { error: NO_SOURCE.includes(task) ? `source is not used by ${task}` : 'Missing source' }
+    return NO_SOURCE.includes(task) ? `source is not used by ${task}` : 'Missing source'
   }
-  if (task === 'inpaint' && body.mask === undefined) return { error: 'Missing mask' }
-  if (task === 'expand' && body.expand === undefined && body.aspect === undefined) return { error: 'Missing expand or aspect' }
+  if (task === 'inpaint' && body.mask === undefined) return 'Missing mask'
+  if (task === 'expand' && body.expand === undefined && body.aspect === undefined) return 'Missing expand or aspect'
   if (task === 'face-from-card') {
     // ponytail: one person per picture until plan 1D's multi-face swap (spec §5.3).
-    if ((body.faces as string[] | undefined)?.length !== 1) return { error: 'face-from-card takes exactly one face: one person per picture for now' }
+    if ((body.faces as string[] | undefined)?.length !== 1) return 'face-from-card takes exactly one face: one person per picture for now'
     const faces = body.facesLineage as string[][] | undefined
-    if (faces && faces.length !== (body.faces as string[]).length) return { error: 'Invalid facesLineage: one per face' }
+    if (faces && faces.length !== (body.faces as string[]).length) return 'Invalid facesLineage: one per face'
     // The card's face counts as much as the picture: the swap embeds it, biometric processing of a Klein output.
     if ([body.sourceLineage as string[] | undefined, ...(faces ?? [])].some((l) => l?.some((e) => KLEIN.includes(e)))) {
-      return { error: "This picture or the card's face was made with FLUX 3 Klein, whose licence forbids a face swap on its pictures" }
+      return "This picture or the card's face was made with FLUX 3 Klein, whose licence forbids a face swap on its pictures"
     }
   }
 
   const refs = (body.references as FilmImageRef[] | undefined) ?? []
   // An Advanced pick the task cannot use is refused, never swapped: the recipe would name a model that did not run.
   if (body.model !== undefined && !advancedEngines(task, refs.length > 0).includes(body.model as string)) {
-    return { error: `${body.model} cannot do ${task}${task === 'new' ? (refs.length ? ' with references' : ' without references') : ''}` }
+    return `${body.model} cannot do ${task}${task === 'new' ? (refs.length ? ' with references' : ' without references') : ''}`
   }
+  return null
+}
+
+export function filmImagePlan(
+  input: unknown,
+  ctx: {
+    vramGb: number | null; installed: Installed; sourceSize?: { width: number; height: number }
+    /** LoRA file → family (Raccoon's lora-arch scan); needed when the request names LoRAs. */
+    loraFamilies?: Record<string, LoraFamily | null>
+  },
+): FilmImagePlan | { error: string; missing?: string[] } {
+  const problem = filmImageRequestProblem(input)
+  if (problem) return { error: problem }
+  const body = input as Record<string, unknown>
+  const task = body.task as FilmImageTask
+  const detail = ((body.prompt as string | undefined) ?? '').trim()
+  const refs = (body.references as FilmImageRef[] | undefined) ?? []
   const picked = pickEngine(task, {
     vramGb: ctx.vramGb, installed: ctx.installed, hasReferences: refs.length > 0, speed: body.speed as 'quality' | 'fast' | undefined,
   }, body.model as string | undefined)
   if ('missing' in picked) return { error: `Needs ${picked.missing.join(', ')}: download it in Raccoon`, missing: picked.missing }
   const engine = picked.engine
+  // The polish is for Qwen's look: elsewhere (a small card's Klein or MOSS, inpaint, expand) it is left out, not refused.
+  let polish: string | undefined
+  if (body.polish && (engine === 'qwen21' || engine === 'qwen21-edit')) {
+    const missing = (Object.entries(KREA_POLISH_FILES) as [keyof typeof KREA_POLISH_FILES, string[]][])
+      .flatMap(([list, files]) => files.filter((f) => !fileInstalled(f, ctx.installed[list] ?? [])))
+    if (missing.length) return { error: `Needs ${missing.join(', ')}: download it in Raccoon`, missing }
+    polish = (body.polish as { words: string }).words.trim()
+  }
   const seed = body.seed as number
   const source = body.source as string | undefined
   // An exact size stands in for the aspect everywhere the aspect is used (canvas, shape, text-to-image size).
@@ -266,6 +294,8 @@ export function filmImagePlan(
   if (body.steps !== undefined) {
     Object.assign(params, { expertMode: true, steps: body.steps, cfg: undefined, sampler: undefined, scheduler: undefined })
   }
+  // The owner (2026-12-14) wants no face detailer on a head swap; the Edit preset honours the switch.
+  if (body.detailer === false) params.detailer = false
   if (body.loras) {
     const fit = fittingLoras(engine, ctx.installed, ctx.loraFamilies ?? {})
     const loras = body.loras as { name: string; strength?: number }[]
@@ -312,5 +342,7 @@ export function filmImagePlan(
     // An exact size is the picture's size: the 1.5× finishing pass would make 1920×1088 into 2880×1632.
     Object.assign(params, size ? { ...size, upscale: false } : sizeFor(w, aspect))
   }
-  return { engine, params, dropped, ...(followUp ? { followUp } : {}), ...(canvas ? { canvas } : {}) }
+  // The polish is the finishing pass: Qwen's own 1.5x HiRes before it would make Krea run on ~5 MP (review I3).
+  if (polish) params.upscale = false
+  return { engine, params, dropped, ...(followUp ? { followUp } : {}), ...(canvas ? { canvas } : {}), ...(polish ? { polish } : {}), ...(body.grain === false ? { grain: false as const } : {}) }
 }

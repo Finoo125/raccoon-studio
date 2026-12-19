@@ -99,6 +99,10 @@
   --sidebar-ring: #f5811e;
 }
 
+/* Raccoon Film Studio's frame (lib/embed.ts EMBED_SCRIPT): the studio chrome never paints, not even in the
+   server's HTML before React knows it is embedded. */
+html[data-embed="film"] .embed-chrome { display: none !important; }
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

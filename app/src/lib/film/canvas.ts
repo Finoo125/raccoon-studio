@@ -1,4 +1,6 @@
 import zlib from 'zlib'
+import { crc32 } from '@/lib/gallery/metadata'
+import { COMFY_READ_TIMEOUT_MS } from './installed'
 
 /** One PNG chunk: length, type, data, CRC over type + data. */
 function chunk(type: string, data: Buffer): Buffer {
@@ -6,7 +8,7 @@ function chunk(type: string, data: Buffer): Buffer {
   head.writeUInt32BE(data.length, 0)
   head.write(type, 4, 'ascii')
   const crc = Buffer.alloc(4)
-  crc.writeUInt32BE(zlib.crc32(Buffer.concat([head.subarray(4), data])), 0)
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0)
   return Buffer.concat([head, data, crc])
 }
 
@@ -32,6 +34,6 @@ export async function putCanvas(base: string, canvas: { file: string; width: num
   form.append('type', 'input')
   form.append('subfolder', 'film')
   form.append('overwrite', 'true')
-  const res = await fetch(`${base}/upload/image`, { method: 'POST', body: form })
+  const res = await fetch(`${base}/upload/image`, { method: 'POST', body: form, signal: AbortSignal.timeout(COMFY_READ_TIMEOUT_MS) })
   if (!res.ok) throw new Error(`ComfyUI refused the canvas: ${await res.text()}`)
 }

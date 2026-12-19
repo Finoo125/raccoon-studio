@@ -150,6 +150,8 @@ export interface Preset {
   hsl?: HslMixer
   wheels?: ColorWheels
   custom?: boolean
+  /** Saved in Video Editing: the built-in look it was made with (its split toning is no slider, so it cannot be folded in). */
+  look?: { id: string; intensity: number }
 }
 
 export function defaultEditState(): EditState {

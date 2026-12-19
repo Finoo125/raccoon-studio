@@ -27,3 +27,10 @@ describe('buildVideoFinishPrompt', () => {
     expect(nodes(g).find((n) => n.class_type === 'CreateVideo')!.inputs.fps).toEqual([partsId, 2])
   })
 })
+
+describe('the save prefix', () => {
+  it('is unchanged by default (Film API), and a given one is used', () => {
+    expect(buildVideoFinishPrompt(clip, { upscale: true })['fin:save'].inputs.filename_prefix).toBe('Finish_')
+    expect(buildVideoFinishPrompt(clip, { upscale: true }, 'video/EditVideo/x-Upscale_')['fin:save'].inputs.filename_prefix).toBe('video/EditVideo/x-Upscale_')
+  })
+})

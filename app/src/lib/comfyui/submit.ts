@@ -1,4 +1,4 @@
-import { missingFiles, missingFilesMessage, nodeErrorsOf } from './missing-file'
+import { goneRefModMessage, missingFiles, missingFilesMessage, nodeErrorsOf } from './missing-file'
 
 interface NodeError {
   class_type?: string
@@ -34,7 +34,7 @@ export async function submitPrompt(body: Record<string, unknown>): Promise<strin
     const text = await res.text()
     // Every other error keeps ComfyUI's own text — nothing is hidden.
     const missing = missingFiles(nodeErrorsOf(text))
-    throw new Error(missing.length ? missingFilesMessage(missing) : text)
+    throw new Error(missing.length ? missingFilesMessage(missing) : goneRefModMessage(nodeErrorsOf(text)) ?? text)
   }
   const j = (await res.json()) as SubmitResponse
   const errs = Object.values(j.node_errors ?? {})
@@ -46,6 +46,8 @@ export async function submitPrompt(body: Record<string, unknown>): Promise<strin
     }).catch(() => {})
     const missing = missingFiles(j.node_errors)
     if (missing.length) throw new Error(missingFilesMessage(missing))
+    const gone = goneRefModMessage(j.node_errors)
+    if (gone) throw new Error(gone)
     const summary = errs
       .slice(0, 3)
       .map((n) => {

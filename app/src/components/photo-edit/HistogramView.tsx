@@ -35,8 +35,13 @@ function draw(ctx: CanvasRenderingContext2D, h: Histogram) {
   ctx.globalCompositeOperation = 'source-over'
 }
 
+/** The Photo Editor's histogram on its own store. */
 export default function HistogramView() {
-  const histogram = usePhotoEditStore((s) => s.histogram)
+  return <HistogramChart histogram={usePhotoEditStore((s) => s.histogram)} />
+}
+
+/** RGB histogram with its clipping readout, of any picture's histogram. */
+export function HistogramChart({ histogram }: { histogram: Histogram | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {

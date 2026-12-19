@@ -2,6 +2,6 @@ import { defineConfig } from 'vitest/config'
 import path from 'path'
 
 export default defineConfig({
-  test: { include: ['src/**/*.test.ts'] },
+  test: { include: ['src/**/*.test.ts'], env: { RACCOON_GPU_TURNS: 'off' } },
   resolve: { alias: { '@': path.resolve(__dirname, 'src') } },
 })

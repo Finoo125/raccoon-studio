@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { parseBinaryPreview } from './websocket'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { ComfyUIWebSocket, parseBinaryPreview } from './websocket'
 
 // Builds a ComfyUI binary frame: 4-byte big-endian event type, then payload.
 function frame(eventType: number, payload: Uint8Array): ArrayBuffer {
@@ -87,5 +87,22 @@ describe('parseBinaryPreview', () => {
 
   it('returns null for frames too short to hold a header', () => {
     expect(parseBinaryPreview(new Uint8Array([0, 0]).buffer)).toBeNull()
+  })
+})
+
+describe('ComfyUIWebSocket', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+  it('opens one socket per clientId under a StrictMode mount, unmount, mount', () => {
+    vi.useFakeTimers()
+    const opened: string[] = []
+    vi.stubGlobal('WebSocket', Object.assign(class { readyState = 0; constructor(url: string) { opened.push(url) } send() {} close() {} }, { OPEN: 1 }))
+    const first = new ComfyUIWebSocket('abc', 'ws://x/ws')
+    first.connect()
+    first.disconnect() // the throwaway mount's cleanup, same tick
+    new ComfyUIWebSocket('abc', 'ws://x/ws').connect()
+    vi.runAllTimers()
+    // Two sockets with one clientId let ComfyUI drop the live one with the dead one.
+    expect(opened).toEqual(['ws://x/ws?clientId=abc'])
   })
 })

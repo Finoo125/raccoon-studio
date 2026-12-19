@@ -9,6 +9,17 @@ re-copies them when an install has drifted.
 |---|---|---|
 | `RaccoonVideoNodes` | `RaccoonVideoPrompt` / `RaccoonVideoPromptUnpack` / `RaccoonLoraStack` nodes + the `/rvn/*` routes (SSE prompt generation, backend switch, preset options) used by LTX 2.3 video generation | In-house fork (MIT upstream; `LICENSE` kept in the pack folder). |
 | `RaccoonSwapNodes` | `RaccoonPixelBoostSwap` — the pixel-boost face swap path | In-house. |
+| `RaccoonAudioNodes` | `RaccoonVoxCPMLoader` / `RaccoonVoxCPMSpeak` — VoxCPM2 voices for Generate Audio (models in `models/voxcpm/<dir>/`) | Inference code of OpenBMB's `voxcpm` 2.0.3 vendored under `voxcpm/` (Apache-2.0, `LICENSE-VoxCPM`): the pip package declares gradio, modelscope, datasets and funasr, which inference never imports. |
+
+### RaccoonAudioNodes: what was vendored, and the one change
+
+From the `voxcpm==2.0.3` wheel: `model/voxcpm2.py`, `model/utils.py` and all of `modules/`, unchanged except
+that `voxcpm2.py` imports **librosa** lazily inside the two path-based helpers the nodes never call. The node
+resamples the reference clip with ComfyUI's own `comfy.audio.resample` and encodes it in memory, so the pack
+imports nothing ComfyUI's venv lacks: it has **no `requirements.txt`**, and Repair (which re-copies packs but
+installs no requirements) leaves a working pack. Left out: `core.py` (its download paths and wav-file loading
+are replaced by ~40 lines in `voxcpm_nodes.py`), `cli.py`, `training/`, `zipenhancer.py`, `utils/text_normalize.py`.
+Self-check: `python voxcpm_nodes.py --self-check`.
 
 ## Nodes vendored out of upstream packs
 
@@ -25,7 +36,8 @@ name so future diffs stay readable.
 | `RaccoonLTXReferenceEnable` | `TenStrip/10S-Comfy-nodes` | `c412da52` | ditto |
 
 Licences: `LICENSE` covers the in-house fork, `LICENSE-10S_Nodes` the three
-10S Nodes files. Both upstreams are MIT.
+10S Nodes files. Both upstreams are MIT. `RaccoonAudioNodes/LICENSE-VoxCPM` covers
+the vendored VoxCPM code (Apache-2.0, Copyright OpenBMB).
 
 Every other pack the LTX 2.3 workflow needs is cloned from a public repo by the
 installers, at the revision recorded in `installer/pinned-versions.txt`

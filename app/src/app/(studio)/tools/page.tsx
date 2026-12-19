@@ -2,6 +2,7 @@
 
 import { Wrench } from 'lucide-react'
 import FaceModelBuilder from '@/components/tools/FaceModelBuilder'
+import RefModBuilder from '@/components/tools/RefModBuilder'
 
 export default function ToolsPage() {
   return (
@@ -17,8 +18,9 @@ export default function ToolsPage() {
           </div>
         </header>
 
-        {/* Backup & Restore used to sit here; it has its own Utilities entry now. */}
+        {/* Backup & Restore used to sit here; it has its own System icon now. */}
         <FaceModelBuilder />
+        <RefModBuilder />
       </div>
     </div>
   )

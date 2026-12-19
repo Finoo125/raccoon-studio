@@ -5,6 +5,8 @@ export interface ResolvedOutputMedia {
   urls: string[]
   /** True when the produced media is a video rather than a still image. */
   isVideo: boolean
+  /** True for core `SaveAudio`'s output (Generate Audio). */
+  isAudio: boolean
 }
 
 /**
@@ -29,19 +31,22 @@ export function viewUrl(item: OutputImage): string {
  * VHS_VideoCombine) that must not be mistaken for the finished result.
  */
 export function resolveOutputMedia(
-  output: { images?: OutputImage[]; gifs?: OutputImage[] } | undefined,
+  output: { images?: OutputImage[]; gifs?: OutputImage[]; audio?: OutputImage[] } | undefined,
 ): ResolvedOutputMedia {
   const saved = (items: OutputImage[] | undefined) =>
     (items ?? []).filter((i) => i.type === 'output')
 
   const gifs = saved(output?.gifs)
   if (gifs.length > 0) {
-    return { urls: gifs.map(viewUrl), isVideo: true }
+    return { urls: gifs.map(viewUrl), isVideo: true, isAudio: false }
   }
+  const audio = saved(output?.audio)
+  if (audio.length > 0) return { urls: audio.map(viewUrl), isVideo: false, isAudio: true }
   const images = saved(output?.images)
   return {
     urls: images.map(viewUrl),
     isVideo: images.some((i) => VIDEO_FILE.test(i.filename)),
+    isAudio: false,
   }
 }
 

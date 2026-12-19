@@ -36,6 +36,7 @@ function renderPreviewUrl(tiny: ImageBitmap, preset: Preset): string {
   return canvas.toDataURL()
 }
 
+/** The Photo Editor's looks on its own store. */
 export default function FilterStrip() {
   const source = usePhotoEditStore((s) => s.source)
   const editState = usePhotoEditStore((s) => s.editState)
@@ -44,6 +45,34 @@ export default function FilterStrip() {
   const selectFilter = usePhotoEditStore((s) => s.selectFilter)
   const setFilterIntensity = usePhotoEditStore((s) => s.setFilterIntensity)
   const applyLook = usePhotoEditStore((s) => s.applyLook)
+  return (
+    <LookStrip
+      source={source} selectedId={filterId} intensity={filterIntensity}
+      onSelect={selectFilter} onIntensity={setFilterIntensity} onApplyUser={(p) => applyLook(stateFromPreset(p))}
+      makePreset={(name) => presetFromState(name, editState)}
+    />
+  )
+}
+
+/**
+ * The looks (built-in presets and the user's saved ones) as thumbnails of `source`, with the selected look's strength.
+ * Shared by the Photo Editor and the Video Editor; saved looks live in one place for both. `makePreset` (optional)
+ * turns the current edit into a look for the Save tile.
+ */
+export function LookStrip({ source, selectedId, intensity: filterIntensity, onSelect: selectFilter, onIntensity: setFilterIntensity, onApplyUser, makePreset, onEnd, columns = 3 }: {
+  source: ImageBitmap | null
+  selectedId: string
+  intensity: number
+  onSelect: (id: string) => void
+  onIntensity: (v: number) => void
+  onApplyUser: (preset: Preset) => void
+  makePreset?: (name: string) => Preset
+  /** A strength drag ended (one undo step). */
+  onEnd?: () => void
+  /** Tiles per row: 3 (the Photo Editor, a popover) or 5 (a narrow panel where the controls below must stay in view). */
+  columns?: 3 | 5
+}) {
+  const filterId = selectedId
 
   // Map from presetId → data URL thumbnail; generated async when source changes.
   const [thumbs, setThumbs] = useState<Record<string, string>>({})
@@ -95,8 +124,8 @@ export default function FilterStrip() {
 
   const handleSave = () => {
     const name = window.prompt('Name this preset')?.trim()
-    if (!name) return
-    setUserPresets(saveUserPreset(presetFromState(name, editState)))
+    if (!name || !makePreset) return
+    setUserPresets(saveUserPreset(makePreset(name)))
     toast.success(`Saved preset “${name}”`)
   }
 
@@ -120,7 +149,7 @@ export default function FilterStrip() {
   return (
     <div className="flex flex-col gap-2">
       {/* Wrapping grid — the presets live in the edit column now, not a bottom strip. */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className={cn('grid gap-2', columns === 5 ? 'grid-cols-5' : 'grid-cols-3')}>
         {all.map((preset) => {
           const isSelected = !preset.custom && preset.id === filterId
           const thumbUrl = thumbs[preset.id]
@@ -128,9 +157,7 @@ export default function FilterStrip() {
             <div key={preset.id} className="group relative">
               <button
                 type="button"
-                onClick={() =>
-                  preset.custom ? applyLook(stateFromPreset(preset)) : selectFilter(preset.id)
-                }
+                onClick={() => (preset.custom ? onApplyUser(preset) : selectFilter(preset.id))}
                 className={cn(
                   'flex w-full flex-col items-center gap-1 rounded-lg border p-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
                   isSelected
@@ -178,7 +205,7 @@ export default function FilterStrip() {
         })}
 
         {/* Save the current look as a reusable preset. */}
-        <button
+        {makePreset && <button
           type="button"
           onClick={handleSave}
           disabled={!source}
@@ -187,7 +214,7 @@ export default function FilterStrip() {
         >
           <Plus className="h-4 w-4" />
           <span className="text-[10px]">Save</span>
-        </button>
+        </button>}
       </div>
 
       {/* Intensity slider — only visible when a non-original preset is selected */}
@@ -199,6 +226,7 @@ export default function FilterStrip() {
             min={0}
             max={100}
             onChange={(v) => setFilterIntensity(v / 100)}
+            onEnd={onEnd}
           />
         </div>
       )}

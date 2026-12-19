@@ -1,43 +1,37 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Brush, Columns2, Copy, Download, Eraser, Film, FlipHorizontal2, Hand, ImageOff, Lasso, Loader2, Maximize2, Minus, MousePointerClick, Pencil, Plus, RotateCcw, SquareDashed, Trash2, X } from 'lucide-react'
+import { Columns2, Copy, Download, Film, ImageOff, Loader2, Maximize2, Minus, Pencil, Plus, RotateCcw, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { GuideInvite } from '@/components/GuideLink'
-import { useQueueStore } from '@/lib/comfyui/queue'
+import { useQueueStore, type GenerationJob } from '@/lib/comfyui/queue'
 import { useStudioStore } from '@/lib/generation/studio-store'
 import { useEditHistory, currentStep, parentStep } from '@/lib/generation/edit-history'
-import { latestGroup, autoKeepJob, pickOpen, stepLabel, tryMoreRequest } from '@/lib/generation/edit-versions'
-import { beforeBox, fitView, pan, wheelFactor, zoomAt, zoomCentered, ZOOM_STEP, type View } from '@/lib/generation/canvas-view'
+import { isVersionJob, latestGroup, autoKeepJob, pickOpen, stepLabel, tryMoreRequest } from '@/lib/generation/edit-versions'
+import { beforeBox, zoomCentered, ZOOM_STEP } from '@/lib/generation/canvas-view'
 import { inputViewUrl, uploadImageFromUrl } from '@/lib/generation/upload'
 import { editUploadName } from '@/lib/workflows/qwen21'
 import { domShortcut } from '@/lib/generation/canvas-keys'
 import { formatEta } from '@/lib/generation/eta'
 import { useSendToVideo } from '@/lib/generation/useSendToVideo'
+import { useRouter } from 'next/navigation'
+import { followFramePrefill, frameOrigins, roundTripProblem, roundTripWords, stampedStep } from '@/lib/generation/frame-origin'
+import { VIDEO_PAGE_PATH } from '@/lib/workflows/video-page'
 import SendToVideoDialog from './SendToVideoDialog'
-import EditHistoryStrip from './EditHistoryStrip'
+import EditHistoryStrip, { stepThumbClass } from './EditHistoryStrip'
 import PickVersions from './PickVersions'
 import MaskLayer, { type MaskTool } from './MaskLayer'
+import MarkToolbar, { MARK_KEY_TOOLS, useSamCheck } from './MarkToolbar'
+import { useZoomPan } from '@/lib/generation/use-zoom-pan'
 import { useEditMask } from '@/lib/generation/edit-mask-store'
-import { samCheckpoint, SAM3_FILE } from '@/lib/workflows/edit-select'
-import { EDIT_GROW_CHOICES, EDIT_SOFT_CHOICES } from '@/lib/workflows/edit-area'
-import ToolDownload from './ToolDownload'
 import type { GenerationParams } from '@/types/workflow'
 import type { Pad } from '@/lib/workflows/edit-tasks'
 
-const isEditJob = (j: { generationParams: unknown }) => Boolean((j.generationParams as GenerationParams).editGroup)
+// Its own page's edits only: Edit Video's jobs carry a version stamp too.
+const isEditJob = (j: GenerationJob) => isVersionJob(j, 'image')
 
-const TOOLS: { id: MaskTool; label: string; Icon: typeof Hand }[] = [
-  { id: 'move', label: 'Move and zoom (H)', Icon: Hand },
-  { id: 'brush', label: 'Brush: paint what should change (B)', Icon: Brush },
-  { id: 'eraser', label: 'Eraser (E)', Icon: Eraser },
-  { id: 'lasso', label: 'Lasso: draw round it (L)', Icon: Lasso },
-  { id: 'rect', label: 'Rectangle (M)', Icon: SquareDashed },
-  { id: 'select', label: 'Click to select: click an object, Alt-click what to leave out (S)', Icon: MousePointerClick },
-]
-const KEY_TOOLS: Record<string, MaskTool> = { h: 'move', b: 'brush', e: 'eraser', l: 'lasso', m: 'rect', s: 'select' }
 
 /**
  * Edit Image's canvas (spec 2026-11-24 part 1): the History's current step —
@@ -116,7 +110,6 @@ export default function EditCanvas() {
   }, [picking])
   // Keyed on the picture, so a new step starts fitted without an effect.
   const [natural, setNatural] = useState<{ url: string; w: number; h: number } | null>(null)
-  const [zoom, setZoom] = useState<{ url: string; view: View } | null>(null)
   const size = natural && natural.url === stepUrl ? natural : null
   // Expand / New shape: Before sits where picture 1 sits inside the result, never stretched over it (3b review #2).
   const [parentNatural, setParentNatural] = useState<{ url: string; w: number; h: number } | null>(null)
@@ -137,36 +130,18 @@ export default function EditCanvas() {
       style={box ? { left: `${box.left * 100}%`, top: `${box.top * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` } : undefined}
     />
   ) : null
-  const view: View | null = size && stage.w > 0
-    ? zoom?.url === stepUrl ? zoom.view : fitView(size, stage)
-    : null
-  const setView = (v: View) => stepUrl && setZoom({ url: stepUrl, view: v })
   const [broken, setBroken] = useState<string | null>(null)
 
   const [tool, setTool] = useState<MaskTool>('move')
   const [brush, setBrush] = useState(48)
   const [spaceHeld, setSpaceHeld] = useState(false)
+  const { view, setView, reset, dragging, onPointerDown, onPointerMove, endDrag } = useZoomPan(stageRef, size, stage, stepUrl, tool === 'move' || spaceHeld)
   const marked = useEditMask((s) => s.marked)
   const selecting = useEditMask((s) => s.selecting)
-  const samReady = useEditMask((s) => s.samReady)
   const grow = useEditMask((s) => s.grow)
   const soft = useEditMask((s) => s.soft)
   const setMask = useEditMask((s) => s.set)
-  const samArrived = useCallback(() => useEditMask.getState().set({ samReady: true }), [])
-  // Click to select needs a SAM 3 checkpoint in ComfyUI: asked each time the tool is picked, so a
-  // ComfyUI still starting (unreadable list = unknown, not missing) never leaves it marked missing.
-  useEffect(() => {
-    if (tool !== 'select') return
-    let gone = false
-    void fetch('/api/comfyui/object_info/CheckpointLoaderSimple')
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((d) => {
-        const list = d?.CheckpointLoaderSimple?.input?.required?.ckpt_name?.[0]
-        if (!gone) useEditMask.getState().set({ samReady: Array.isArray(list) ? samCheckpoint(list) !== null : null })
-      })
-      .catch(() => { if (!gone) useEditMask.getState().set({ samReady: null }) })
-    return () => { gone = true }
-  }, [tool])
+  useSamCheck(tool)
   const [compareOn, setCompareOn] = useState<string | null>(null) // the step id Before/After is on for
   const [split, setSplit] = useState(50)
   const [holdC, setHoldC] = useState(false)
@@ -176,20 +151,6 @@ export default function EditCanvas() {
   const comparing = !!parentUrl && compareOn === step?.id
 
   useEffect(() => {
-    const el = stageRef.current
-    if (!el || !size || !stepUrl || stage.w === 0) return
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault()
-      const r = el.getBoundingClientRect()
-      const at = { x: e.clientX - r.left, y: e.clientY - r.top }
-      // From the latest view: a trackpad sends several wheel events per frame, and each would start from the same render.
-      setZoom((z) => ({ url: stepUrl, view: zoomAt(z?.url === stepUrl ? z.view : fitView(size, stage), wheelFactor(e.deltaY), at) }))
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  })
-
-  useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (picking || !domShortcut(e)) return
       if (e.key === ' ') { e.preventDefault(); setSpaceHeld(true) }
@@ -197,7 +158,7 @@ export default function EditCanvas() {
       else if (e.key === '[') setBrush((b) => Math.max(4, b - 8))
       else if (e.key === ']') setBrush((b) => Math.min(256, b + 8))
       else {
-        const picked = KEY_TOOLS[e.key.toLowerCase()]
+        const picked = MARK_KEY_TOOLS[e.key.toLowerCase()]
         if (picked) setTool(picked)
       }
     }
@@ -217,18 +178,6 @@ export default function EditCanvas() {
     }
   }, [picking])
 
-  const [drag, setDrag] = useState<{ x: number; y: number; view: View } | null>(null)
-  const onPointerDown = (e: React.PointerEvent) => {
-    if (!view || !(tool === 'move' || spaceHeld) || e.button !== 0) return
-    e.preventDefault() // Chrome cancels a hand-rolled drag ~8 px in otherwise
-    e.currentTarget.setPointerCapture(e.pointerId)
-    setDrag({ x: e.clientX, y: e.clientY, view })
-  }
-  const onPointerMove = (e: React.PointerEvent) => {
-    if (drag) setView(pan(drag.view, e.clientX - drag.x, e.clientY - drag.y))
-  }
-  const endDrag = () => setDrag(null)
-
   // ── Actions ─────────────────────────────────────────────────────────────────
   const download = () => {
     if (!stepUrl) return
@@ -246,6 +195,19 @@ export default function EditCanvas() {
     if (!stepJob) return
     setPrefill({ workflowId: stepJob.workflowId, params: stepJob.generationParams })
     toast.success('Params loaded — hit Generate')
+  }
+  // Follow an edited frame's way back (spec 2026-11-30 part 3): only on a picture that grew from Edit Video's frame.
+  const router = useRouter()
+  // Read once per render: the canvas re-renders on every progress tick, and a walk asked once per step.
+  const origins = frameOrigins()
+  const stamped = stampedStep(history, origins)
+  const paramsOf = (jobId: string) => jobs.find((j) => j.id === jobId)?.generationParams as GenerationParams | undefined
+  const backProblem = stamped ? roundTripProblem(history, stamped, paramsOf) : null
+  const sendToEditVideo = () => {
+    const origin = stamped ? origins(stamped.file) : undefined
+    if (!stamped || !step || !origin) return
+    setPrefill(followFramePrefill(origin.clip, step.file, roundTripWords(history, stamped, paramsOf)))
+    router.push(VIDEO_PAGE_PATH.edit)
   }
 
   // A clock that ticks while a job runs, so the ETA counts down between steps (state keeps render pure).
@@ -265,58 +227,19 @@ export default function EditCanvas() {
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Toolbar */}
       <div role="toolbar" aria-label="Canvas tools" className="flex min-h-[52px] shrink-0 flex-wrap items-center gap-2.5 border-b border-border bg-card px-3 py-2">
-        <div className="flex gap-0.5 rounded-lg border border-border bg-background p-0.5">
-          {TOOLS.map(({ id, label, Icon }) => {
-            return (
-              <Button
-                key={id}
-                variant={tool === id ? 'default' : 'ghost'}
-                size="icon"
-                className={iconBtn}
-                aria-pressed={tool === id}
-                aria-label={label}
-                title={label}
-                disabled={!stepUrl}
-                onClick={() => setTool(id)}
-              >
-                <Icon className="h-4 w-4" />
-              </Button>
-            )
-          })}
-        </div>
-        {tool === 'select' && samReady === false && (
-          <ToolDownload file={SAM3_FILE} name="SAM 3.1" why="Click to select needs SAM 3.1:" onReady={samArrived} />
-        )}
-        {(tool === 'brush' || tool === 'eraser') && (
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            Size
-            <input type="range" min={4} max={256} value={brush} onChange={(e) => setBrush(Number(e.target.value))} className="w-20 accent-primary" aria-label="Brush size" />
-            <span className="w-7 font-mono text-foreground">{brush}</span>
-          </label>
-        )}
-        {tool !== 'move' && (
-          <>
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground" title="Grows the marked area before it is redrawn">
-              Grow
-              <select value={grow} onChange={(e) => setMask({ grow: Number(e.target.value) })} className="h-7 rounded-md border border-border bg-background px-1 text-xs text-foreground">
-                {EDIT_GROW_CHOICES.map((n) => <option key={n} value={n}>{n} px</option>)}
-              </select>
-            </label>
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground" title="How softly the new area blends into the picture">
-              Soft edge
-              <select value={soft} onChange={(e) => setMask({ soft: Number(e.target.value) })} className="h-7 rounded-md border border-border bg-background px-1 text-xs text-foreground">
-                {EDIT_SOFT_CHOICES.map((n) => <option key={n} value={n}>{n} px</option>)}
-              </select>
-            </label>
-            <Button variant="outline" className="h-8 gap-1.5 px-2.5 text-xs" title="Mark everything that is not marked" onClick={() => useEditMask.getState().layer?.invert()}>
-              <FlipHorizontal2 className="h-3.5 w-3.5" /> Invert
-            </Button>
-            <Button variant="outline" className="h-8 gap-1.5 px-2.5 text-xs" disabled={!marked} onClick={() => useEditMask.getState().layer?.clear()}>
-              <Trash2 className="h-3.5 w-3.5" /> Clear
-            </Button>
-          </>
-        )}
+        <MarkToolbar
+          tool={tool} onTool={setTool} brush={brush} onBrush={setBrush} disabled={!stepUrl}
+          grow={grow} onGrow={(n) => setMask({ grow: n })} soft={soft} onSoft={(n) => setMask({ soft: n })}
+        />
         <div className="ml-auto flex items-center gap-2">
+          {stamped && step && !picking && (
+            // The span carries the reason: a disabled button takes no pointer events, so its own title never shows.
+            <span title={backProblem ?? 'Back to Edit Video: this picture as the first frame of the clip it came from'}>
+              <Button variant="outline" className="h-8 gap-1.5 text-xs" disabled={!!backProblem} onClick={sendToEditVideo}>
+                <Film className="h-3.5 w-3.5" /> Use in Edit Video
+              </Button>
+            </span>
+          )}
           {parentUrl && !picking && (
             <Button
               variant={comparing ? 'default' : 'outline'}
@@ -344,7 +267,7 @@ export default function EditCanvas() {
             <Button variant="ghost" size="icon" className="h-8 w-8 rounded-none" aria-label="Zoom in" disabled={!view} onClick={() => view && setView(zoomCentered(view, view.scale * ZOOM_STEP, stage))}>
               <Plus className="h-3.5 w-3.5" />
             </Button>
-            <Button variant="ghost" className="h-8 rounded-none border-l border-border px-2.5 text-xs" disabled={!view} onClick={() => setZoom(null)}>
+            <Button variant="ghost" className="h-8 rounded-none border-l border-border px-2.5 text-xs" disabled={!view} onClick={reset}>
               Fit
             </Button>
           </div>
@@ -369,7 +292,7 @@ export default function EditCanvas() {
       )}
         <div
           ref={stageRef}
-          className={`canvas-board relative min-h-0 flex-1 overflow-hidden bg-background ${picking ? 'hidden' : ''} ${view && (tool === 'move' || spaceHeld) ? (drag ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
+          className={`canvas-board relative min-h-0 flex-1 overflow-hidden bg-background ${picking ? 'hidden' : ''} ${view && (tool === 'move' || spaceHeld) ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
@@ -516,7 +439,18 @@ export default function EditCanvas() {
           )}
         </div>
 
-      <EditHistoryStrip />
+      {/* Thumbnails are the step files themselves (ComfyUI's input folder has no thumbs). */}
+      <EditHistoryStrip
+        history={history}
+        onBack={() => useEditHistory.getState().back()}
+        onForward={() => useEditHistory.getState().forward()}
+        onGoTo={(id) => useEditHistory.getState().goTo(id)}
+        goneTitle="This picture is no longer in ComfyUI's input folder"
+        thumb={(s, { current, onBroken }) => (
+          // eslint-disable-next-line @next/next/no-img-element -- ComfyUI input file
+          <img src={inputViewUrl(s.file)} alt="" loading="lazy" onError={onBroken} className={stepThumbClass(current)} />
+        )}
+      />
 
       {fullscreen && stepUrl && (
         <div className="fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-black/95" onClick={() => setFullscreen(false)}>

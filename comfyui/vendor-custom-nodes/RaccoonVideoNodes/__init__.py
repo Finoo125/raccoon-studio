@@ -15,6 +15,21 @@ from .ltx_reference_enable import NODE_CLASS_MAPPINGS as _REFEN_NODES, NODE_DISP
 from .ltx_face_identity import NODE_CLASS_MAPPINGS as _FACEID_NODES, NODE_DISPLAY_NAME_MAPPINGS as _FACEID_NAMES
 # H3 continuation that freezes the previous tail (video + audio) in the latent.
 from .h3_masked_prefix import NODE_CLASS_MAPPINGS as _H3MASK_NODES, NODE_DISPLAY_NAME_MAPPINGS as _H3MASK_NAMES
+# Edit Video's Mark an area: follow a mark through a clip, regenerate only the marked area.
+from .h3_marked_area import NODE_CLASS_MAPPINGS as _H3AREA_NODES, NODE_DISPLAY_NAME_MAPPINGS as _H3AREA_NAMES
+# H3 RefMod: a saved face encode added to H3's reference tokens (the Tools page makes one, every H3 mode can use it).
+from .h3_refmod import NODE_CLASS_MAPPINGS as _REFMOD_NODES, NODE_DISPLAY_NAME_MAPPINGS as _REFMOD_NAMES, register as _register_refmod
+# Edit Video's New sound: the new soundtrack on the original clip, its video stream copied.
+from .sound_mux import NODE_CLASS_MAPPINGS as _SOUND_NODES, NODE_DISPLAY_NAME_MAPPINGS as _SOUND_NAMES
+# Edit Video's Follow an edited frame: the edited frame's colour, matched in its followed region.
+from .follow_frame_colour import NODE_CLASS_MAPPINGS as _FRAMECOL_NODES, NODE_DISPLAY_NAME_MAPPINGS as _FRAMECOL_NAMES
+# ...and its Viggle engine: Viggle Remake's nodes under our own names (Apache-2.0, see LICENSE-Viggle-Remake). It imports
+# ComfyUI internals (comfy.audio, comfy.nested_tensor): on a ComfyUI without them only Viggle goes, not the whole pack.
+try:
+    from .viggle_remake import NODE_CLASS_MAPPINGS as _VIGGLE_NODES, NODE_DISPLAY_NAME_MAPPINGS as _VIGGLE_NAMES
+except Exception as e:  # noqa: BLE001
+    print(f"[RaccoonVideo] Viggle Remake nodes not loaded: {e}")
+    _VIGGLE_NODES, _VIGGLE_NAMES = {}, {}
 
 NODE_CLASS_MAPPINGS = {
     **_PROMPT_NODES,
@@ -25,6 +40,11 @@ NODE_CLASS_MAPPINGS = {
     **_REFEN_NODES,
     **_FACEID_NODES,
     **_H3MASK_NODES,
+    **_H3AREA_NODES,
+    **_REFMOD_NODES,
+    **_SOUND_NODES,
+    **_FRAMECOL_NODES,
+    **_VIGGLE_NODES,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     **_PROMPT_NAMES,
@@ -35,6 +55,11 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     **_REFEN_NAMES,
     **_FACEID_NAMES,
     **_H3MASK_NAMES,
+    **_H3AREA_NAMES,
+    **_REFMOD_NAMES,
+    **_SOUND_NAMES,
+    **_FRAMECOL_NAMES,
+    **_VIGGLE_NAMES,
 }
 
 # ASCII only, deliberately. This runs at import, and ComfyUI is launched with
@@ -55,5 +80,11 @@ try:
         print("[RaccoonVideo] triton int32 guard on %d comfy-kitchen functions" % _n)
 except Exception as e:
     print("[RaccoonVideo] triton int32 guard not installed: %r" % (e,))
+
+# Its model folder and GET /raccoon/refmods. Guarded like the guard above.
+try:
+    _register_refmod()
+except Exception as e:
+    print("[RaccoonVideo] RefMod route not registered: %r" % (e,))
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]

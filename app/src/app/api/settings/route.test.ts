@@ -41,6 +41,11 @@ describe('/api/settings', () => {
     expect(res.status).toBe(400)
   })
 
+  it('PUT saves GPU turns as a boolean only', async () => {
+    expect((await (await put({ gpuTurns: false })).json()).settings.gpuTurns).toBe(false)
+    expect((await put({ gpuTurns: 'off' })).status).toBe(400)
+  })
+
   it('PUT rejects a non-positive timeout', async () => {
     const res = await put({ ollamaTimeoutMs: -5 })
     expect(res.status).toBe(400)

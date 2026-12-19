@@ -1,4 +1,6 @@
 const WRITER_PATH = 'rvn/generate_stream'
+/** The writer's rules for a writer outside ComfyUI, and its finalize (Film Studio's H3 prompts): the same add-on. */
+const WRITER_PATHS = new Set([WRITER_PATH, 'rvn/messages', 'rvn/finalize'])
 const FEATURE = 'prompt-builder'
 
 // fetch/aiohttp normalise dot segments, empty segments and percent-escapes, so
@@ -31,7 +33,7 @@ export async function videoWriterRefusal(
   body: ArrayBuffer,
   unlocked: (id: string) => Promise<boolean>,
 ): Promise<Response | null> {
-  if (normalise(path) !== WRITER_PATH) return null
+  if (!WRITER_PATHS.has(normalise(path))) return null
   if (await unlocked(FEATURE)) return null
   let mode: unknown
   try { mode = JSON.parse(new TextDecoder().decode(body))?.video_mode } catch { /* unparsable = locked */ }

@@ -1,10 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
 import { Download, Clapperboard, Clock, Check, Loader2, FastForward, Link2, RotateCcw, ScanFace } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
-import { useQueueStore, isSeedHunt } from '@/lib/comfyui/queue'
+import { useQueueStore, isSeedHunt, type GenerationJob } from '@/lib/comfyui/queue'
 import SeedHuntGrid from './SeedHuntGrid'
 import { useStudioStore } from '@/lib/generation/studio-store'
 import { formatEta } from '@/lib/generation/eta'
@@ -14,10 +15,14 @@ import { useRecentVideosStore } from '@/lib/generation/recent-videos-store'
 import { useContinueVideo, canContinue } from '@/lib/generation/useContinueVideo'
 import FaceSwapDialog from '@/components/video/FaceSwapDialog'
 import { clipFromUrl, pendingPost } from '@/lib/workflows/video-face-swap'
-import { deriveChain, clipRefFromUrl, refToPath } from '@/lib/video/join'
+import { deriveChain, chainEndingAt, clipRefFromUrl, refToPath } from '@/lib/video/join'
+import OpenInVideoEditing from '@/components/video-edit/OpenInVideoEditing'
+import { useAddonLock } from '@/lib/addons/useAddonLock'
+import { VIDEO_EDITING_UNLOCK } from '@/lib/features/registry'
 import { useDirectorStage } from '@/lib/director/director-stage'
 import type { VideoGenerationParams } from '@/types/video-workflow'
 import { GuideInvite } from '@/components/GuideLink'
+import { VIDEO_PAGE_PATH, videoPageOf } from '@/lib/workflows/video-page'
 
 /**
  * Center stage for the Generate Videos page. While a video job samples it shows
@@ -68,7 +73,6 @@ export default function VideoCanvas({
   // The job that produced the clip on screen, for Regenerate. Unlike the
   // gallery lookup above this one can match on the url, because the url is the
   // job's own output.
-  const setPrefill = useStudioStore((s) => s.setPrefill)
   const activeJob = activeVideoUrl
     ? jobs.find((j) => j.status === 'done' && j.outputVideos?.includes(activeVideoUrl))
     : undefined
@@ -81,23 +85,6 @@ export default function VideoCanvas({
   const deferredPost = pendingPost(activeJob?.generationParams as VideoGenerationParams | undefined)
 
   /**
-   * Reload this clip's settings into the form — **with a fresh seed**.
-   *
-   * Video deliberately differs from the image canvas's regenerate here. Keeping
-   * the seed would re-render the identical clip, and ComfyUI's execution cache
-   * serves that from the previous run, so the button would read as doing
-   * nothing. Beside Continue, "regenerate" means another take of this shot.
-   */
-  const handleRegenerate = () => {
-    if (!activeJob) return
-    setPrefill({
-      workflowId: activeJob.workflowId,
-      params: { ...activeJob.generationParams, seed: -1 },
-    })
-    toast.success('Settings loaded with a fresh seed — hit Generate')
-  }
-
-  /**
    * The clips that lead to the one on screen, oldest first.
    *
    * Derived from job history rather than tracked: every continuation already
@@ -106,18 +93,21 @@ export default function VideoCanvas({
    * regenerated link drops its rejected take automatically — the discarded
    * attempt is not on the path back.
    */
-  const chain = deriveChain(
-    jobs
-      .filter((j) => j.kind === 'video' && j.status === 'done' && j.outputVideos?.length)
-      .map((j) => {
-        const ref = clipRefFromUrl(j.outputVideos![0])
-        return {
-          path: ref ? refToPath(ref) : '',
-          continueFrom: (j.generationParams as VideoGenerationParams).continueFrom,
-        }
-      })
-      .filter((j) => j.path),
-  )
+  const linked = jobs
+    .filter((j) => j.kind === 'video' && j.status === 'done' && j.outputVideos?.length)
+    .map((j) => {
+      const ref = clipRefFromUrl(j.outputVideos![0])
+      return {
+        path: ref ? refToPath(ref) : '',
+        continueFrom: (j.generationParams as VideoGenerationParams).continueFrom,
+      }
+    })
+    .filter((j) => j.path)
+  const chain = deriveChain(linked)
+  // Open in Video Editing (board "Ways in"): the clip on screen with the clips it continues, end to end.
+  const videoEditing = !useAddonLock(VIDEO_EDITING_UNLOCK).locked
+  const activeRef = activeVideoUrl ? clipRefFromUrl(activeVideoUrl) : null
+  const openChain = activeRef ? chainEndingAt(refToPath(activeRef), linked) : []
   const [joining, setJoining] = useState(false)
 
   const handleJoin = async () => {
@@ -347,7 +337,7 @@ export default function VideoCanvas({
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          className="absolute top-3 right-3 flex gap-1.5"
+          className="absolute top-3 right-3 flex max-w-[calc(100%-1.5rem)] flex-wrap justify-end gap-1.5"
         >
           {director && (
             <Button
@@ -378,16 +368,11 @@ export default function VideoCanvas({
               <FastForward className="h-4 w-4" /> Continue
             </Button>
           )}
-          {activeJob && (
-            <Button
-              size="sm"
-              className="h-8 gap-1.5 font-semibold"
-              title="Regenerate — reload this clip's settings with a fresh seed"
-              onClick={handleRegenerate}
-            >
-              <RotateCcw className="h-4 w-4" /> Regenerate
-            </Button>
+          {videoEditing && !director && openChain.length > 0 && (
+            <OpenInVideoEditing paths={openChain}
+              title={openChain.length > 1 ? `Open in Video Editing with the clips it continues (${openChain.length} clips)` : 'Open this clip in Video Editing'} />
           )}
+          {activeJob && <RegenerateButton job={activeJob} stay={director !== null} />}
           {/* Only once there is something to merge. The count moved off the
               label into the tooltip when this became "Finalize Video", so it is
               still knowable before anything is clicked. */}
@@ -442,5 +427,38 @@ export default function VideoCanvas({
         post={deferredPost}
       />
     </div>
+  )
+}
+
+/**
+ * Reload a clip's settings into the form, **with a fresh seed**.
+ *
+ * Video deliberately differs from the image canvas's regenerate here. Keeping
+ * the seed would re-render the identical clip, and ComfyUI's execution cache
+ * serves that from the previous run, so the button would read as doing
+ * nothing. Beside Continue, "regenerate" means another take of this shot.
+ *
+ * Its own component because it needs the router: the finished clip is shared by
+ * both video pages, and its settings belong to one (an edit to Edit Video). The
+ * canvas itself must mount without a router (Movie Maker's stage test).
+ */
+function RegenerateButton({ job, stay }: { job: GenerationJob; stay: boolean }) {
+  const router = useRouter()
+  const pathname = usePathname()
+  const setPrefill = useStudioStore((s) => s.setPrefill)
+  return (
+    <Button
+      size="sm"
+      className="h-8 gap-1.5 font-semibold"
+      title="Regenerate — reload this clip's settings with a fresh seed"
+      onClick={() => {
+        setPrefill({ workflowId: job.workflowId, params: { ...job.generationParams, seed: -1 } })
+        const home = VIDEO_PAGE_PATH[videoPageOf(job.generationParams as VideoGenerationParams)]
+        if (!stay && pathname !== home) router.push(home)
+        toast.success('Settings loaded with a fresh seed — hit Generate')
+      }}
+    >
+      <RotateCcw className="h-4 w-4" /> Regenerate
+    </Button>
   )
 }

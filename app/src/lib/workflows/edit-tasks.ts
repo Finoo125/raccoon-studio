@@ -68,7 +68,7 @@ export const EDIT_TASKS: EditTask[] = [
     words: 'optional', placeholder: 'Anything to add, e.g. with the sleeves rolled up', where: 'either', minPictures: 2,
     offers: but({ 'moss-edit': 'MOSS Edit did not put the outfit on in our tests' }) },
   { id: 'face-closeup', group: 'person', label: 'Face close-up', hint: "A close-up of the person's face, looking at the camera",
-    instruction: "A close-up portrait of this person's face, neutral light, looking at the camera.",
+    instruction: "A close-up portrait of this person's face, soft even diffused light, matte natural skin, looking at the camera.",
     words: 'optional', placeholder: 'Anything to add, e.g. smiling', where: 'whole', offers: notMoss('the framing') },
   { id: 'sheet', group: 'person', label: 'Character sheet', hint: 'Three full-body views of the person in picture 1: front, side and back',
     instruction: QWEN21_SHEET_PROMPT, chip: 'sheet', words: 'optional', placeholder: 'Anything to add, e.g. barefoot', where: 'whole',
@@ -338,3 +338,11 @@ export function taskFallback(p: Pick<GenerationParams, 'editTask' | 'editChip'>,
   return offer === true ? null : { params: { editTask: 'change' }, reason: offer }
 }
 
+/**
+ * The task an Edit Image link names (`?task=`, Raccoon Film Studio's face close-up from a sheet and place variant):
+ * one that starts from picture 1 alone, else null (a link brings one picture).
+ */
+export function linkTask(value: string | null): EditTaskId | null {
+  const t = EDIT_TASKS.find((x) => x.id === value)
+  return t && !t.minPictures ? t.id : null
+}

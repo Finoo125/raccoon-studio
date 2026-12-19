@@ -581,6 +581,21 @@ function Stop-OwnComfyUI {
     }
 }
 
+# Same for THIS install's web app, before its packages and its build are replaced
+# under it. The old process would also keep serving the old version until somebody
+# restarted it. Matched on this install's node_modules, not on port 3000.
+function Stop-OwnApp {
+    $mods = (Join-Path $AppDir 'node_modules').ToLowerInvariant()
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine.ToLowerInvariant().Replace('/', '\').Contains($mods) })
+    foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    if ($procs.Count -gt 0) {
+        Add-Log "[STOP] web app ($($procs.Count) process(es)) so it can be updated"
+        Write-Warn 'Raccoon Studio was running and has been stopped for the update - start it again afterwards.'
+        Start-Sleep -Seconds 1
+    }
+}
+
 function Install-NodePack([string]$Name, [string]$Url) {
     $dir = Join-Path $cnDir $Name
     $rev = Get-PinnedRev $Name
@@ -1092,15 +1107,18 @@ Write-Banner
 $InstallSage = $false
 if ($WithSageAttention)  { $InstallSage = $true }
 elseif (Test-SageInstalled) { $InstallSage = $true }
-elseif (-not $SkipSageAttention) {
+elseif (-not $SkipSageAttention -and $Gpu -in 'auto','nvidia' -and (Test-SageCard)) {
+    # Yes by default, also when nobody can answer. Update passes Skip, so an install
+    # without it stays as it is: it changes what a saved seed gives.
+    $InstallSage = $true
     try {
         if (Test-CanAsk) {
-            Write-Host '  Optional: SageAttention - faster video generation (~190 MB download).' -ForegroundColor Cyan
+            Write-Host '  Recommended: SageAttention - faster video generation (~190 MB download).' -ForegroundColor Cyan
             Write-Host '  Measured on an RTX 5090: a 15 s MiniMax H3 clip renders 1.37x faster' -ForegroundColor DarkGray
             Write-Host '  (10 min -> 7.5 min). Longer clips gain more; image generation is unaffected.' -ForegroundColor DarkGray
             Write-Host '  NVIDIA RTX 30/40/50 series only. You can add it later from the launcher.' -ForegroundColor DarkGray
-            $ans = Read-Host '  Install it now? [y/N]'
-            if ($ans -match '^(y|yes)$') { $InstallSage = $true }
+            $ans = Read-Host '  Install it now? [Y/n]'
+            if ($ans -match '^(n|no)$') { $InstallSage = $false }
             Write-Host ''
         }
     } catch {}
@@ -1681,7 +1699,7 @@ if (-not (Test-Path (Join-Path $buffaloDir 'det_10g.onnx'))) {
         Save-WebFile 'https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/buffalo_l.zip' $buffaloZip 'buffalo_l face-analysis pack (290 MB)'
         Expand-Archive -Path $buffaloZip -DestinationPath $buffaloDir -Force
     } catch {
-        Write-Warn 'buffalo_l download failed (ReActor re-fetches it on the first face swap).'
+        Write-Warn "buffalo_l download or unzip failed ($($_.Exception.Message)); ReActor re-fetches it on the first face swap."
     } finally {
         if (Test-Path $buffaloZip) { Remove-Item $buffaloZip -Force }
     }
@@ -1889,6 +1907,8 @@ if ($GpuVendor -eq 'amd') {
 Copy-VendorPack 'RaccoonVideoNodes'
 # RaccoonSwapNodes — pixel-boost face swap, vendored in the repo.
 Copy-VendorPack 'RaccoonSwapNodes'
+# RaccoonAudioNodes — VoxCPM2 voices for Generate Audio, vendored in the repo.
+Copy-VendorPack 'RaccoonAudioNodes'
 Write-Ok 'LTX 2.3 video nodes ready'
 
 # Must come after every pack above — see Install-OnnxRuntime for why order matters.
@@ -1904,6 +1924,7 @@ Write-Step 'Installing Raccoon Studio app dependencies'
 if (-not (Test-Path (Join-Path $AppDir 'package.json'))) {
     Write-Fail "app\package.json not found at $AppDir"
 }
+if (-not $DryRun) { Stop-OwnApp }
 Invoke-WithSpinner 'Running npm install' {
     Add-Log "[CMD] npm install --prefix $AppDir"
     & npm install --prefix $AppDir 2>&1 | Add-Content -Path $LogFile -Encoding UTF8
@@ -1926,6 +1947,14 @@ Write-Ok 'Node.js dependencies installed'
 if (-not $DryRun -and (Test-Path (Join-Path $RootDir '.git'))) {
     & git -C $RootDir checkout -- app/package-lock.json
     Add-Log '[git] restored app/package-lock.json (keeps the Update button working)'
+}
+
+# The production build (app/studio.mjs): pages open at once, ~0.3 GB RAM where dev
+# mode takes ~4 GB. Never fatal: without a build the studio starts in dev mode.
+Invoke-WithSpinner 'Building the app (a minute or two)' {
+    Add-Log '[CMD] npm run studio:build'
+    & npm --prefix $AppDir run studio:build 2>&1 | Add-Content -Path $LogFile -Encoding UTF8
+    if ($LASTEXITCODE -ne 0) { Write-Warn 'The app could not be built - it still works, but pages open more slowly. Run the installer again to retry.' }
 }
 
 # ── Step 14: Start scripts, .env.local, icon, desktop shortcut ───────────────
@@ -1960,7 +1989,7 @@ echo   Starting Raccoon Studio web app...
 echo   Open http://localhost:3000 in your browser
 echo.
 cd /d "%~dp0app"
-npm run dev
+npm run studio
 "@
 }
 Write-Ok 'start.bat created'

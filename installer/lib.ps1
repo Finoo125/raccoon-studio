@@ -1,5 +1,12 @@
 # Raccoon Studio installer - shared progress/log helpers (mirror of lib.sh).
 if (-not $env:RACCOON_ROOT) { $env:RACCOON_ROOT = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path }
+# Started from a PowerShell 7 window, Windows PowerShell 5.1 inherits pwsh's PSModulePath and auto-loads pwsh's
+# modules: its Expand-Archive then fails ("ExtractToDirectory ... 3 arguments"), which left buffalo_l empty and every
+# face swap without a detector (2.2.0 release test, 2026-12-18). Back to 5.1's own module folders.
+if ($PSVersionTable.PSVersion.Major -lt 6) {
+    $env:PSModulePath = (@((Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules'),
+        [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')) | Where-Object { $_ }) -join ';'
+}
 $script:LogFile = if ($env:LOG_FILE) { $env:LOG_FILE } else { Join-Path $env:RACCOON_ROOT ("logs/install-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss')) }
 function Write-RsLog([string]$m) { $d = Split-Path $script:LogFile; if (-not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }; Add-Content -Path $script:LogFile -Value ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss'), $m) -ErrorAction SilentlyContinue }
 function Emit-Progress([int]$step,[int]$total,[string]$msg) { $p=[int]($step*100/$total); Write-Output "PROGRESS|$step|$total|$p|$msg"; Write-RsLog "[STEP $step/$total] $msg" }
@@ -47,6 +54,15 @@ $script:SageWheelUrl = 'https://github.com/woct0rdho/SageAttention/releases/down
 # exiting, so --use-sage-attention takes the whole launch down. reserve-vram.py
 # does a real import for exactly this reason.
 $script:SageTritonPkg = 'triton-windows'
+
+# True when the first NVIDIA card can use SageAttention's kernels: RTX 30 series and
+# newer (compute capability 8.0+). Only then is "yes" the default (owner, 2026-12-19).
+function Test-SageCard([string]$Smi = 'nvidia-smi') {
+    try {
+        $cap = & $Smi --query-gpu=compute_cap --format=csv,noheader 2>$null | Select-Object -First 1
+        return ("$cap" -match '^\s*(\d+)\.\d+\s*$') -and ([int]$Matches[1] -ge 8)
+    } catch { return $false }
+}
 
 # True when sageattention is present in the ComfyUI venv. Reads the dist-info
 # directory name like Get-InstalledGpuVendor does - free, and it needs no Python

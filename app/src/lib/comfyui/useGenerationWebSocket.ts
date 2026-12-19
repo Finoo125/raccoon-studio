@@ -64,7 +64,7 @@ export function onComfyMessage(msg: WSMessage) {
       updateJob(job.id, { currentNode: msg.data.node ?? null })
     }
   } else if (msg.type === 'executed') {
-    const { urls, isVideo } = resolveOutputMedia(msg.data.output)
+    const { urls, isVideo, isAudio } = resolveOutputMedia(msg.data.output)
     // A workflow has several output nodes; only the one that produced media
     // for this job's kind matters. Ignore unrelated `executed` frames so a
     // video job's first-pass image preview node doesn't clobber the result.
@@ -93,6 +93,7 @@ export function onComfyMessage(msg: WSMessage) {
       updateJob(job.id, { previewVideo: interim })
       return
     }
+    if ((job.kind === 'audio') !== isAudio) return
     if (job.kind === 'video' && !isVideo) return
     if (job.kind === 'image' && isVideo) return
 
@@ -106,9 +107,10 @@ export function onComfyMessage(msg: WSMessage) {
       livePreview: undefined,
       previewVideo: undefined,
     })
+    // An audio take is shown by Generate Audio's own takes list, never on a canvas.
     if (isVideo) {
       useStudioStore.getState().setActiveVideo(urls[0])
-    } else {
+    } else if (!isAudio) {
       useStudioStore.getState().setActiveImage(urls[0])
     }
     const doneJob = useQueueStore.getState().jobs.find((j) => j.id === job.id)

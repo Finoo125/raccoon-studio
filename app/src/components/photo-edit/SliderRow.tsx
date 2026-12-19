@@ -15,6 +15,8 @@ interface SliderRowProps {
   /** Show the plain-English line under the label. Follows the section's own
    *  first-run hint, so dismissing "Got it" compacts the whole panel at once. */
   showHint?: boolean
+  /** A drag or key press ended (one undo step); defaults to the Photo Editor's own. */
+  onEnd?: () => void
 }
 
 export default function SliderRow({
@@ -26,9 +28,11 @@ export default function SliderRow({
   onChange,
   onReset,
   showHint = false,
+  onEnd,
 }: SliderRowProps) {
   // Ends the history-coalescing window so the next drag is its own undo step.
-  const endGesture = usePhotoEditStore((s) => s.endGesture)
+  const photoEndGesture = usePhotoEditStore((s) => s.endGesture)
+  const endGesture = onEnd ?? photoEndGesture
   // Looked up rather than passed: the same control means the same thing
   // wherever it appears, including inside a mask.
   const hint = CONTROL_HINT[label]

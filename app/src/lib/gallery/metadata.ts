@@ -1,10 +1,10 @@
 import type { ImageMetadata } from '@/types/gallery'
-import { KREA2_KROMA_LORA, KREA2_PROJECTOR_LORA, KREA2_REFUSAL_LORA } from '@/lib/workflows/krea2'
+import { KREA2_PROJECTOR_LORA, KREA2_REFUSAL_LORA } from '@/lib/workflows/krea2'
 import { QWEN21_BFS_LORAS } from '@/lib/workflows/qwen21'
 import { MOSS_EDIT_LORA, MOSS_DMD_LORA } from '@/lib/workflows/moss'
 
 /** LoRAs a builder patches in itself: no user picked them, and sending them back would apply them twice. */
-const BUILT_IN_LORAS = new Set([KREA2_REFUSAL_LORA, KREA2_PROJECTOR_LORA, KREA2_KROMA_LORA, ...Object.values(QWEN21_BFS_LORAS), MOSS_EDIT_LORA, MOSS_DMD_LORA])
+const BUILT_IN_LORAS = new Set([KREA2_REFUSAL_LORA, KREA2_PROJECTOR_LORA, ...Object.values(QWEN21_BFS_LORAS), MOSS_EDIT_LORA, MOSS_DMD_LORA])
 
 // An input wired to another node is a link ([nodeId, output]), not its value —
 // the gallery's search and Reuse expect strings.
@@ -204,7 +204,7 @@ export function parsePngTextChunks(buffer: Buffer): Record<string, string> {
 let crcTable: Uint32Array | null = null
 
 /** PNG chunk CRC (IEEE 802.3, the one every PNG chunk carries in its last 4 bytes). */
-function crc32(buf: Buffer): number {
+export function crc32(buf: Buffer): number {
   if (!crcTable) {
     crcTable = new Uint32Array(256)
     for (let n = 0; n < 256; n++) {

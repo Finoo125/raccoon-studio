@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import { LTX23_ASSETS, assetInstalled, type ModelAsset } from '@/lib/models/ltx23-assets'
 import { MINIMAX_H3_ASSETS } from '@/lib/models/minimax-h3-assets'
-import { comboOptions } from '@/lib/models/installed'
+import { comboOptions, fileInstalled } from '@/lib/models/installed'
 import { restartComfyUI } from '@/lib/comfyui/restart'
 import { createTransferTracker } from '@/lib/models/transfer-tracker'
 import ImportPanel from '@/components/models/ImportPanel'
@@ -20,7 +20,6 @@ const MyModelsTab = dynamic(() => import('@/components/models/MyModelsTab'))
 // Type-only: lib/models/transfers.ts is server code (fs, https) and this import
 // is erased at build, so none of it reaches the browser bundle.
 import type { Transfer } from '@/lib/models/transfers'
-import { KREA2_KROMA_LORA } from '@/lib/workflows/krea2'
 import { QWEN21_FUN_MODEL } from '@/lib/workflows/zimage-controlnet'
 import { QWEN21_PE_T2I, QWEN21_BFS_LORAS, qwen21BfsUrl } from '@/lib/workflows/qwen21'
 import { presetNameById } from '@/lib/workflows/preset-families'
@@ -32,6 +31,7 @@ import { GuideChip } from '@/components/GuideLink'
 import SimpleModels from '@/components/models/SimpleModels'
 import { SAM3_FILE } from '@/lib/workflows/edit-select'
 import { BIREFNET_FILE } from '@/lib/workflows/picture-tools'
+import { VOXCPM2_FILES, voiceEngineState } from '@/lib/audio/engine'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -83,7 +83,7 @@ const DETAILER_ASSETS: DetailerAsset[] = [
     name: 'face_yolov8m.pt',
     path: 'ultralytics/bbox',
     url: 'https://huggingface.co/Bingsu/adetailer/resolve/main/face_yolov8m.pt',
-    sizeMb: 25,
+    sizeMb: 50,
     nodeClass: 'UltralyticsDetectorProvider',
     fieldName: 'model_name',
   },
@@ -216,30 +216,6 @@ const KREA2_STYLE_PRESET: PresetDefinition = {
   files: [],
 }
 
-// The Kroma uncensor fine-tune — the heavyweight alternative to the 27 MB
-// refusal patch that ships inside both Krea2 presets. Its own opt-in row rather
-// than part of a preset: 1.9 GB, and it changes how every image looks, so it is
-// not something to hand someone who just wanted Krea2. Filename must match
-// KREA2_KROMA_LORA in lib/workflows/krea2.ts — the Generate form asks ComfyUI
-// for exactly that name. Upstream also publishes `-rl` and `-rl-mild` variants
-// (3.8 / 2.8 GB) that the model card does not document; deliberately not listed.
-const KREA2_NSFW_LORAS: DetailerAsset[] = [
-  {
-    name: KREA2_KROMA_LORA,
-    path: 'loras',
-    url: 'https://huggingface.co/lodestones/Kroma/resolve/main/kroma-v0.1.safetensors',
-    sizeMb: 1883,
-    nodeClass: 'LoraLoader',
-    fieldName: 'lora_name',
-  },
-]
-
-const KREA2_NSFW_PRESET: PresetDefinition = {
-  id: 'krea2-nsfw',
-  name: 'Krea2 NSFW',
-  description: 'Optional uncensor model for the Krea2 models',
-  files: [],
-}
 
 // Qwen-Image 2.1's optional extras. The enhancer is its own 9.5 GB model rather
 // than the loaded text encoder, so it is a row of its own instead of part of the
@@ -421,14 +397,6 @@ const CATALOG: CatalogEntry[] = [
     files: REFERENCE_ASSETS,
   },
   {
-    // The optional heavyweight uncensor model
-    id: KREA2_NSFW_PRESET.id,
-    name: KREA2_NSFW_PRESET.name,
-    category: 'extras',
-    description: 'Kroma is a re-trained, uncensored version of Krea2. Optional — the Krea2 models already come with a small uncensor patch that costs you nothing, and that is enough for most prompts. Kroma goes further (more willing, better bodies and skin) but it also changes the look of every image and adds 1.9 GB. Once installed, pick it under NSFW in Generate.',
-    files: KREA2_NSFW_LORAS,
-  },
-  {
     id: KREA2_STYLE_PRESET.id,
     name: KREA2_STYLE_PRESET.name,
     category: 'extras',
@@ -448,6 +416,13 @@ const CATALOG: CatalogEntry[] = [
     category: 'extras',
     description: "SAM 3.1 for Click to select on Edit Image: one click marks a whole object, Alt-clicks narrow it (Meta's SAM License: free to use, including commercially). BiRefNet for Cut out: a picture with a see-through background (MIT).",
     files: EDIT_TOOLS,
+  },
+  {
+    id: 'generate-audio',
+    name: 'Generate Audio: VoxCPM2',
+    category: 'extras',
+    description: "OpenBMB's VoxCPM2 for Generate Audio: character voices, described in words or cloned from a short sample, in 48 kHz (Apache-2.0). Six files in one folder; the page offers them in place too.",
+    files: VOXCPM2_FILES.map((f) => ({ name: f.name, path: f.folder, url: f.url, sizeMb: f.sizeMb })),
   },
 ]
 
@@ -487,7 +462,7 @@ export default function ModelsPage() {
       for (const preset of IMAGE_PRESETS) {
         for (const file of preset.files) {
           const key = `${preset.id}::${file.name}`
-          const present = allPresent.some((n) => n === file.name || n.endsWith('/' + file.name))
+          const present = fileInstalled(file.name, allPresent)
           patchState(key, { status: present ? 'present' : 'missing', progress: 0 })
         }
       }
@@ -546,7 +521,7 @@ export default function ModelsPage() {
       for (const asset of DETAILER_ASSETS) {
         const data = await safeFetch(`/api/comfyui/object_info/${asset.nodeClass}`)
         const names = comboOptions(data, asset.nodeClass, asset.fieldName)
-        const installed = names.some((n) => n === asset.name || n.endsWith('/' + asset.name))
+        const installed = fileInstalled(asset.name, names)
         patchState(`detailer::${asset.name}`, { status: installed ? 'present' : 'missing', progress: 0 })
       }
     }
@@ -571,7 +546,7 @@ export default function ModelsPage() {
       }
       const mark = (prefix: string, assets: DetailerAsset[]) => {
         for (const asset of assets) {
-          const installed = names.some((n) => n === asset.name || n.endsWith('/' + asset.name))
+          const installed = fileInstalled(asset.name, names)
           patchState(`${prefix}::${asset.name}`, {
             status: installed ? 'present' : 'missing',
             progress: 0,
@@ -579,7 +554,6 @@ export default function ModelsPage() {
         }
       }
       mark(KREA2_STYLE_PRESET.id, KREA2_STYLE_LORAS)
-      mark(KREA2_NSFW_PRESET.id, KREA2_NSFW_LORAS)
     }
     void checkKrea2Styles()
   }, [])
@@ -602,9 +576,14 @@ export default function ModelsPage() {
         for (const asset of assets) {
           const data = await safeFetch(`/api/comfyui/object_info/${asset.nodeClass}`)
           const names = comboOptions(data, asset.nodeClass, asset.fieldName)
-          const installed = names.some((n) => n === asset.name || n.endsWith('/' + asset.name))
+          const installed = fileInstalled(asset.name, names)
           patchState(`${prefix}::${asset.name}`, { status: installed ? 'present' : 'missing', progress: 0 })
         }
+      }
+      // VoxCPM2 is one folder of six files: the loader lists the folder once all its weights are there.
+      const voice = voiceEngineState(await safeFetch('/api/comfyui/object_info/RaccoonVoxCPMLoader'))
+      if (voice !== 'unknown') {
+        for (const f of VOXCPM2_FILES) patchState(`generate-audio::${f.name}`, { status: voice === 'ready' ? 'present' : 'missing', progress: 0 })
       }
     }
     void checkReference()

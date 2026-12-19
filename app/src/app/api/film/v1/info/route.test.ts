@@ -4,6 +4,8 @@ vi.mock('@/lib/comfyui/server-state', () => ({ getComfyUIBase: () => 'http://com
 vi.mock('@/lib/settings/settings', () => ({ getSettings: () => ({ comfyuiBaseUrl: 'http://comfy.test' }) }))
 const HARDWARE = { gpuName: 'RTX 5090', vramGb: 31.8, ramGb: 64, freeDiskGb: 500 }
 vi.mock('@/lib/hardware', () => ({ detectHardware: async () => HARDWARE }))
+// Every add-on but the Prompt Helper: `promptHelper` must read its own entitlement.
+vi.mock('@/lib/addons/entitlement', () => ({ isFeatureUnlocked: async (id: string) => id !== 'prompt-builder' }))
 
 import { GET } from './route'
 
@@ -26,7 +28,7 @@ describe('GET /api/film/v1/info', () => {
     const res = await GET()
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
-      api: 1, comfyui: 'up', queue: { running: 1, pending: 2 }, hardware: HARDWARE,
+      api: 1, embed: 5, ends: true, batch: true, trims: true, voices: true, edits: true, h3Prompts: true, refModOff: true, middles: true, pov: true, faceSwaps: true, promptHelper: false, videoEditing: true, comfyui: 'up', queue: { running: 1, pending: 2 }, hardware: HARDWARE,
       models: {
         unet: ['u.safetensors'], checkpoint: ['c.safetensors'], lora: ['l.safetensors'],
         vae: [], textEncoder: [], upscale: ['4x-UltraSharp.pth'], swap: [],
@@ -47,7 +49,7 @@ describe('GET /api/film/v1/info', () => {
     const res = await GET()
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
-      api: 1, comfyui: 'down', queue: { running: 0, pending: 0 }, hardware: HARDWARE,
+      api: 1, embed: 5, ends: true, batch: true, trims: true, voices: true, edits: true, h3Prompts: true, refModOff: true, middles: true, pov: true, faceSwaps: true, promptHelper: false, videoEditing: true, comfyui: 'down', queue: { running: 0, pending: 0 }, hardware: HARDWARE,
       models: { unet: [], checkpoint: [], lora: [], vae: [], textEncoder: [], upscale: [], swap: [] },
     })
   })

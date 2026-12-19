@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseProbe } from './ffprobe'
+import { displaySize, parseProbe } from './ffprobe'
 
 describe('parseProbe', () => {
   const portrait = {
@@ -24,5 +24,49 @@ describe('parseProbe', () => {
     const p = parseProbe({ format: { duration: '4' }, streams: [{ codec_type: 'video', width: 10, height: 20 }] })
     expect(p.rotation).toBe(0)
     expect(p.videoDurationSec).toBe(4)
+  })
+})
+
+describe('frame rate', () => {
+  it("reads the video stream's average frame rate, none when ffprobe has none", () => {
+    expect(parseProbe({ streams: [{ codec_type: 'video', avg_frame_rate: '30000/1001' }] }).fps).toBeCloseTo(29.97, 2)
+    expect(parseProbe({ streams: [{ codec_type: 'video', avg_frame_rate: '0/0' }] }).fps).toBeUndefined()
+  })
+})
+
+describe('probing a file once (part 6)', () => {
+  it('probeMedia probes a file once until it changes', async () => {
+    const { probeMedia } = await import('./ffprobe')
+    const fs = (await import('fs')).default
+    const os = (await import('os')).default
+    const path = (await import('path')).default
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'probe-')), 'a.mp4')
+    fs.writeFileSync(file, 'x')
+    let runs = 0
+    const exec = async () => { runs++; return { stdout: JSON.stringify({ format: { duration: '4' }, streams: [{ codec_type: 'video', width: 8, height: 8 }] }) } }
+    expect((await probeMedia(file, exec)).durationSec).toBe(4)
+    await probeMedia(file, exec)
+    expect(runs).toBe(1)
+    fs.utimesSync(file, new Date(), new Date(Date.now() + 5000)) // rendered again under its name
+    await probeMedia(file, exec)
+    expect(runs).toBe(2)
+  })
+})
+
+describe('a picture turned by its EXIF orientation (part 7)', () => {
+  it("takes the first frame's rotation when the stream has none (ffmpeg puts EXIF orientation there)", () => {
+    const p = parseProbe({ streams: [{ codec_type: 'video', width: 544, height: 800 }], frames: [{ side_data_list: [{ rotation: -90 }] }] })
+    expect(p.rotation).toBe(-90)
+    expect(displaySize(p)).toEqual({ width: 800, height: 544 })
+  })
+
+  it('probeMedia reads the first frame of a picture, never of a clip', async () => {
+    const { probeMedia } = await import('./ffprobe')
+    const calls: string[][] = []
+    const exec = async (_bin: string, args: string[]) => { calls.push(args); return { stdout: '{"streams":[]}' } }
+    await probeMedia('/nowhere/phone.jpg', exec)
+    await probeMedia('/nowhere/clip.mp4', exec)
+    expect(calls[0]).toEqual(expect.arrayContaining(['-show_frames', '-read_intervals', '%+#1']))
+    expect(calls[1]).not.toContain('-show_frames')
   })
 })

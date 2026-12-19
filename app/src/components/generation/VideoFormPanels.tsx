@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { Shuffle, RotateCcw, Clapperboard, Loader2, Upload, X, ImageIcon, Square, ChevronDown, Plus, Lock } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -16,9 +16,6 @@ import { uploadImageBlob, inputViewUrl } from '@/lib/generation/upload'
 import { useFileDrop } from '@/lib/generation/useFileDrop'
 import { useVideoForm } from './video-form-context'
 import { InfoTip, Knob } from './SwitchTile'
-import { useVideoFaceSwap } from '@/lib/generation/useVideoFaceSwap'
-import { useDescribePicture } from '@/lib/generation/useDescribePicture'
-import { KREA2_TEXT_ENCODER } from '@/lib/video/describe'
 import { videoWorkflows, isLtxWorkflow, supportsSeedHunt } from '@/lib/workflows/video-index'
 import { LTX_FPS, ltxRifeFps } from '@/lib/workflows/ltx23'
 import {
@@ -46,12 +43,8 @@ import {
   h3FrameCount,
   h3KeyframeFrames,
   h3RefCheckpointReady,
+  h3RefModActive,
   h3KeyframeClipSeconds,
-  h3EditPlan,
-  h3EditPictures,
-  h3EditKind,
-  H3_EDIT_PICTURE_MAX,
-  orderedRefImages,
 } from '@/lib/workflows/minimax-h3'
 import type { H3CheckpointId, H3Keyframe, H3KeyframeSlot, VideoGenerationParams, VideoWorkflowDefinition } from '@/types/video-workflow'
 import { useQueueStore } from '@/lib/comfyui/queue'
@@ -61,10 +54,9 @@ import { FREE_LORA_SLOTS, LORA_STACK_ACK_KEY } from '@/lib/workflows/lora-chain'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import { useAddonLock, LTX_DIRECTOR_ADDON } from '@/lib/addons/useAddonLock'
 import { SUBSCRIBE_PAGES } from '@/lib/addons/membership'
-import { editSourceRef, editBlockReason, editHasInstruction, withEditKindChange } from '@/lib/video/edit-source'
+import { editHasInstruction } from '@/lib/video/edit-source'
 import { summaryLine } from '@/lib/prompt-builder/video-picks'
 import type { EnhanceSettingsValues } from '@/lib/comfyui/enhance-settings'
-import { EDIT_JOIN_OVERLAP } from '@/lib/workflows/h3-edit-chunks'
 import Link from 'next/link'
 
 /** Pixel-budget tiers — dims live in `lib/workflows/ltx23.ts` (they vary by orientation). */
@@ -211,7 +203,7 @@ function Pair({ children }: { children: React.ReactNode }) {
  * of them to learn what was on. Here the label never moves and the switch
  * carries the state.
  */
-function ToggleRow({
+export function ToggleRow({
   label, on, onChange, disabled = false, note, title,
 }: {
   label: string
@@ -258,6 +250,52 @@ function Why({ summary, children }: { summary: React.ReactNode; children: React.
     <div className="flex items-center gap-1 text-xs text-muted-foreground">
       <span className="min-w-0">{summary}</span>
       <InfoTip>{children}</InfoTip>
+    </div>
+  )
+}
+
+// The Select's "nothing" value: it throws on `value=""`.
+const REFMOD_OFF = '__off__'
+
+/**
+ * RefMod picker (H3, spec 2026-12-05): Off or a saved RefMod from Tools → Create RefMod. Shown in every H3 mode;
+ * Text, Image and First/Last render through reference mode for it. Disabled, with the reason, on a checkpoint that
+ * takes no references and for the two Edit tasks that build their own conditioning.
+ */
+export function RefModRow() {
+  const { params, set, refMods, refModUsable } = useVideoForm()
+  const own = params.mode === 'edit' && !h3RefModActive({ ...params, refMod: 'x' })
+  const reason = !refModUsable ? 'Needs a checkpoint that takes references (PRISM, Hybrid, 10Eros, SparseRef or the ref2va file)'
+    : own ? 'This task builds its own conditioning and takes no RefMod'
+      : refMods === null ? 'ComfyUI did not list RefMods: start it, or Repair to update its Raccoon nodes'
+      : refMods.length === 0 ? 'None saved yet: create one under Tools' : null
+  const value = params.refMod && refModUsable && !own ? params.refMod : REFMOD_OFF
+  const items = { [REFMOD_OFF]: 'Off', ...Object.fromEntries((refMods ?? []).map((m) => [m.name, m.name])) }
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-2">
+        <FieldLabel>RefMod</FieldLabel>
+        <Select value={value} items={items} disabled={!refModUsable || own || !refMods?.length}
+          onValueChange={(v) => { if (v !== null) set('refMod', v === REFMOD_OFF ? undefined : v) }}>
+          <SelectTrigger aria-label="RefMod" className="h-8 flex-1 min-w-0 text-sm"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value={REFMOD_OFF} className="text-sm">Off</SelectItem>
+            {(refMods ?? []).map((m) => (
+              <SelectItem key={m.name} value={m.name} className="text-sm">
+                {m.name} <span className="text-muted-foreground">· {Math.round(m.tokens / 100) / 10}k tokens</span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <Why summary={reason ?? (value === REFMOD_OFF ? 'A saved face, as extra reference tokens' : 'Renders through reference mode, pictures as keyframes')}>
+        <p>
+          A RefMod is a person&rsquo;s face, encoded once on the Tools page and added to H3&rsquo;s reference tokens on
+          every render: measured +0.028 face likeness, better in 12 of 12 pairs. It works in every mode; Text, Image
+          and First/Last render through reference mode for it, their pictures as keyframes. The face swap stays the
+          stronger fix for a face that has to match.
+        </p>
+      </Why>
     </div>
   )
 }
@@ -324,20 +362,17 @@ export function ModeSwitch({ compact = false }: { compact?: boolean }) {
   // timeline graph, so under H3 it would silently render LTX instead; ref2v is
   // H3's reference checkpoint, which LTX has no equivalent of. Each family
   // therefore still offers exactly three modes.
-  // Edit (H3 video-to-video) is H3's too, so H3 offers four and LTX three.
-  const modes = (['t2v', 'i2v', 'ref2v', 'edit', 'director'] as const).filter(
+  // Edit (H3 video-to-video) has its own page, Edit Video, since 2026-11-28.
+  const modes = (['t2v', 'i2v', 'ref2v', 'director'] as const).filter(
     (m) =>
       (m !== 'director' || isLtxWorkflow(workflow.id)) &&
-      (m !== 'ref2v' || !isLtxWorkflow(workflow.id)) &&
-      (m !== 'edit' || !isLtxWorkflow(workflow.id)),
+      (m !== 'ref2v' || !isLtxWorkflow(workflow.id)),
   )
   // Full literal class names: Tailwind scans source text.
   const cols = ({ 2: 'grid grid-cols-2 gap-2', 3: 'grid grid-cols-3 gap-2', 4: 'grid grid-cols-4 gap-2' } as Record<number, string>)[modes.length] ?? 'grid grid-cols-2 gap-2'
   // A stock-checkpoint edit renders the ref2va weights, an Eros one Eros — so
   // the gate follows the checkpoint actually picked.
   const refCkptReady = h3RefCheckpointReady(params.h3Checkpoint, { ref2v: ref2vReady, eros: erosReady, hybrid: hybridReady, sparseref: sparserefReady, prism: prismReady })
-  // Loosely needs no edit LoRA, so the mode is usable with only a reference checkpoint.
-  const editUninstalled = !refCkptReady
   return (
     <div className="space-y-2">
       {/* Full literal class names: Tailwind scans source text, so a
@@ -353,7 +388,7 @@ export function ModeSwitch({ compact = false }: { compact?: boolean }) {
           const lockedHere = m === 'director' && addonsLoaded && directorLocked
           // Shown-but-disabled for the same reason Director is: someone who
           // cannot see the feature cannot decide they want the 21 GB download.
-          const uninstalled = (m === 'ref2v' && !refCkptReady) || (m === 'edit' && editUninstalled)
+          const uninstalled = m === 'ref2v' && !refCkptReady
           const unavailable = lockedHere || uninstalled
           return (
             <Button
@@ -376,9 +411,7 @@ export function ModeSwitch({ compact = false }: { compact?: boolean }) {
                   ? (compact ? 'Image' : 'Image → Video')
                   : m === 'ref2v'
                     ? (compact ? 'Refs' : 'References → Video')
-                    : m === 'edit'
-                      ? (compact ? 'Edit' : 'Edit video')
-                      : 'Director'}
+                    : 'Director'}
             </Button>
           )
         })}
@@ -432,10 +465,16 @@ export function modelPatch(
  * the prompt are preserved; everything else is the new family's own default.
  * Picking another checkpoint of the model already in use changes only that.
  */
-export function ModelSwitch() {
+export function ModelSwitch({ h3Only = false, faceSwap }: {
+  h3Only?: boolean
+  /** Edit Video only (spec 2026-12-02): a Face swap box under H3's. Selected, H3's card is not; a checkpoint click leaves it. */
+  faceSwap?: { selected: boolean; onSelect(): void; onLeave(): void }
+} = {}) {
   const { params, setParams, workflow, erosReady, hybridReady, sparserefReady, prismReady, h3BaseReady } = useVideoForm()
-  const choices = MODEL_CHOICES
-  if (params.mode === 'director' || choices.length < 2) return null
+  const swapOn = !!faceSwap?.selected
+  // Edit Video is H3 only: one card, full width.
+  const choices = h3Only ? MODEL_CHOICES.filter((w) => !isLtxWorkflow(w.id)) : MODEL_CHOICES
+  if (params.mode === 'director' || (!h3Only && choices.length < 2) || choices.length === 0) return null
   const active = choices.find((w) => w.id === params.videoModel) ?? choices[0]
 
   // Checkpoint is H3-only, and offered in every mode including reference:
@@ -445,7 +484,7 @@ export function ModelSwitch() {
   const ckpt = H3_CHECKPOINTS.find((c) => c.id === (params.h3Checkpoint ?? 'base'))!
   const readyOf = (id: H3CheckpointId) =>
     id === 'base' ? h3BaseReady : id === 'eros' ? erosReady : id === 'hybrid' ? hybridReady : id === 'sparseref' ? sparserefReady : prismReady
-  const ckptMissing = showCheckpoint && !readyOf(ckpt.id)
+  const ckptMissing = showCheckpoint && !swapOn && !readyOf(ckpt.id)
 
   const pick = (w: VideoWorkflowDefinition, checkpoint?: H3CheckpointId) =>
     setParams((p) => modelPatch(p, w, checkpoint))
@@ -456,13 +495,13 @@ export function ModelSwitch() {
       {/* 1:2, not halves: H3's card carries four checkpoints to LTX's one, and
           at 2:3 "10Eros Max" and "SparseRef15" no longer fit their buttons. Each
           button starts from its label's width (flex-auto), so the long two get room. */}
-      <div className="grid grid-cols-[1fr_2fr] gap-2">
+      <div className={h3Only ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-[1fr_2fr] gap-2'}>
         {choices.map((w) => {
           const ltx = isLtxWorkflow(w.id)
           // "LTX 2.3 Video" → LTX · 2.3; H3's variants are its checkpoints.
           const name = w.name.replace(/ Video$/, '')
           const cut = name.lastIndexOf(' ')
-          const current = active.id === w.id
+          const current = !swapOn && active.id === w.id
           const variants = ltx
             ? [{ key: w.id, label: name.slice(cut + 1), selected: current, ready: true, title: w.description, onClick: () => pick(w) }]
             : H3_CHECKPOINTS.map((c) => ({
@@ -471,7 +510,11 @@ export function ModelSwitch() {
                 selected: current && (params.h3Checkpoint ?? 'base') === c.id,
                 ready: readyOf(c.id),
                 title: readyOf(c.id) ? c.hint : `${c.download} — install it on the Models page`,
-                onClick: () => { if (readyOf(c.id)) pick(w, c.id) },
+                onClick: () => {
+                  // Any checkpoint leaves Face swap, installed or not: with none installed it would have no way out.
+                  if (swapOn) faceSwap!.onLeave()
+                  if (readyOf(c.id)) pick(w, c.id)
+                },
               }))
           return (
             <div
@@ -501,6 +544,22 @@ export function ModelSwitch() {
             </div>
           )
         })}
+        {faceSwap && (
+          <button
+            type="button"
+            aria-pressed={swapOn}
+            data-model="face-swap"
+            onClick={faceSwap.onSelect}
+            className={`space-y-1 rounded-xl border p-2 text-left transition-colors ${
+              swapOn ? 'border-primary/50 bg-primary/[0.07]' : 'border-border bg-muted/20 hover:bg-muted/40'
+            }`}
+          >
+            <p className={`px-0.5 font-heading text-xs font-bold uppercase tracking-wider ${swapOn ? 'text-primary' : 'text-foreground/75'}`}>
+              Face swap
+            </p>
+            <p className="px-0.5 text-xs text-muted-foreground">Fast · no AI video model · clips of any length</p>
+          </button>
+        )}
       </div>
 
       {/* An uninstalled pick stays visible — someone who cannot see it cannot
@@ -512,10 +571,12 @@ export function ModelSwitch() {
         </p>
       )}
 
-      <Why summary={showCheckpoint ? `${active.name} · ${ckpt.short}` : active.name}>
-        <p>{active.description}</p>
-        {showCheckpoint && !ckptMissing && <p>{ckpt.hint}</p>}
-      </Why>
+      {!swapOn && (
+        <Why summary={showCheckpoint ? `${active.name} · ${ckpt.short}` : active.name}>
+          <p>{active.description}</p>
+          {showCheckpoint && !ckptMissing && <p>{ckpt.hint}</p>}
+        </Why>
+      )}
     </div>
   )
 }
@@ -532,9 +593,7 @@ export function BriefPanel() {
 
   return (
     <>
-      {params.mode === 'edit' ? (
-        <EditPanel />
-      ) : params.mode === 'director' ? (
+      {params.mode === 'director' ? (
         <div className="space-y-2">
           <SectionLabel>Shape</SectionLabel>
           <OrientationPicker compact />
@@ -642,20 +701,7 @@ export function BriefPanel() {
               placeholder:
                 'Describes the whole clip — anchor the characters, setting and look here. Per-shot detail goes on the timeline.',
             }
-          : params.mode === 'edit'
-            ? {
-                label: h3EditKind(params) === 'head' ? 'New face' : 'Instruction',
-                // The shape that worked in the 2026-10-02 test: the edit first,
-                // then what must stay. The trigger word is added by the builder;
-                // a head swap's text fills its template's "Facial details" line.
-                placeholder:
-                  h3EditKind(params) === 'style'
-                    ? 'Transform this video into a hand-drawn anime style with clean ink lines.'
-                    : h3EditKind(params) === 'head'
-                      ? 'Describe the new face: woman, fifties, oval face, blue-grey eyes, short silver pixie cut.'
-                      : 'Change her jacket into red leather; keep her face, pose, motion and the café.',
-              }
-            : {})}
+          : {})}
       />
 
       {/* Not Director (ltx23-director): its graph has no music, speech or POV input, so these only steer its writer. */}
@@ -884,7 +930,7 @@ export function DurationRow() {
  * The technical half: how the clip renders. Resolution, duration, stabilised
  * motion, Advanced and the seed hunt.
  */
-export function RenderPanel({ seed = true }: { seed?: boolean } = {}) {
+export function RenderPanel({ seed = true, finish = true }: { seed?: boolean; finish?: boolean } = {}) {
   const {
     params, set, setParams, motionReady, faceIdReady,
     huntCount, setHuntCount, workflow, turboReady,
@@ -1038,6 +1084,9 @@ export function RenderPanel({ seed = true }: { seed?: boolean } = {}) {
         </div>
       )}
 
+      {/* RefMod (H3): the H3 counterpart of Identity lock above — a saved face encode as extra reference tokens. */}
+      {!isLtx && <RefModRow />}
+
       {/* LoRAs — up to four stack slots on top of the built-in distillation LoRA
           (LTX) or the Turbo LoRA (H3). Laid out like the image panel's: rows
           grow on demand instead of standing empty. */}
@@ -1093,8 +1142,12 @@ export function RenderPanel({ seed = true }: { seed?: boolean } = {}) {
           bottom half of the Advanced drawer, which meant the settings people
           reach for most were the ones behind a click; Advanced is now only what
           the word should mean. Visible, two-up, one switch idiom. */}
-      <GroupHeader>Finish</GroupHeader>
-      <FinishPanel />
+      {finish && (
+        <>
+          <GroupHeader>Finish</GroupHeader>
+          <FinishPanel />
+        </>
+      )}
 
       {/* Seed hunt — render N cheap half-res candidates that differ only by seed,
           then upscale just the one that gets picked. Lives beside the Generate
@@ -1212,7 +1265,7 @@ export function SeedField() {
  * disclosure rather than one each.
  */
 function FinishPanel() {
-  const { params, set, realismReady, workflow } = useVideoForm()
+  const { params, set, realismReady, matteReady, workflow } = useVideoForm()
   const isLtx = isLtxWorkflow(workflow.id)
   // LTX bakes RIFE into its graph and splices it out when off; H3's graph is
   // core-only and splices it in when on — so the same param defaults opposite
@@ -1244,6 +1297,18 @@ function FinishPanel() {
             note={realismReady ? undefined : 'not installed'}
             title={realismReady ? undefined : 'Needs the 125 MB realism adapter — install it on the Models page'}
             onChange={(v) => set('realismLora', v)}
+          />
+        )}
+
+        {/* Matte skin (H3 only) — the Realism Slider LoRA against oily skin. */}
+        {!isLtx && (
+          <ToggleRow
+            label="Matte skin"
+            on={params.matteSkin === true}
+            disabled={!matteReady}
+            note={matteReady ? undefined : 'not installed'}
+            title={matteReady ? undefined : 'Needs the 3 MB Realism Slider — install it on the Models page'}
+            onChange={(v) => set('matteSkin', v)}
           />
         )}
 
@@ -1311,6 +1376,12 @@ function FinishPanel() {
                 : 'needs the 125 MB realism adapter — install it on the Models page.'}
             </p>
             <p>
+              <strong>Matte skin</strong>{' '}
+              {matteReady
+                ? 'takes the oily, plastic shine off skin (about a quarter less in our tests), with no extra render time. The start picture matters more: soft, even light in the picture gives the most natural skin.'
+                : 'needs the 3 MB Realism Slider — install it on the Models page.'}
+            </p>
+            <p>
               <strong>Sharpen</strong> is a contrast-adaptive pass that lifts edge definition
               without the halos an ordinary sharpen leaves. It raises the detail that is already
               there — it cannot recover what the sampler dropped, so reach for more steps first
@@ -1362,13 +1433,17 @@ function FinishPanel() {
  * one.
  */
 export function RenderSummary() {
-  const { workflow, renderParams: params, huntCount: storedHunt, simple } = useVideoForm()
+  const { workflow, renderParams: params, huntCount: storedHunt, simple, page } = useVideoForm()
   // Simple never hunts seeds, and shows what it will actually render (the overlay).
   const huntCount = simple ? 0 : storedHunt
   const jobs = useQueueStore((s) => s.jobs)
   const isLtx = isLtxWorkflow(workflow.id)
   const profile = h3Profile(params)
-  const seconds = estimateSeconds(workflow.id, params, huntCount, jobs)
+  const one = estimateSeconds(workflow.id, params, huntCount, jobs)
+  // Edit Video renders 1–4 versions of the same edit, one after another.
+  const seconds = one !== null && page === 'edit' ? one * Math.min(4, Math.max(1, params.versions ?? 1)) : one
+  // New sound puts a new sound on the original picture: no finishing touch reaches it.
+  const finished = !isLtx && !(params.mode === 'edit' && params.editVideoTask === 'new-sound')
 
   // Only what changes the render, and only when it is on: a chip row that
   // always says the same thing is a chip row nobody reads.
@@ -1381,12 +1456,14 @@ export function RenderSummary() {
     !isLtx && !profile
       ? H3_SPEED_TIERS.find((t) => t.id === (h3TurboTier(params.turbo) ?? false))!.label
       : null,
-    !isLtx && params.filmGrain !== false ? 'grain' : null,
-    !isLtx && params.realismLora === true ? 'skin' : null,
-    !isLtx && params.upscale === true ? `${H3_UPSCALE_SCALE}×` : null,
+    finished && params.filmGrain !== false ? 'grain' : null,
+    finished && params.realismLora === true ? 'skin' : null,
+    finished && params.matteSkin === true ? 'matte' : null,
+    finished && params.upscale === true ? `${H3_UPSCALE_SCALE}×` : null,
     // Not a cost — a warning that the clip lands unfinished.
-    !isLtx && params.swapFaces === true ? 'swap first' : null,
+    finished && params.swapFaces === true ? 'swap first' : null,
     huntCount > 0 ? `${huntCount} takes` : null,
+    page === 'edit' && (params.versions ?? 1) > 1 ? `${Math.min(4, params.versions!)} versions` : null,
   ].filter((c): c is string => c !== null)
 
   return (
@@ -1412,20 +1489,25 @@ export function RenderSummary() {
 
 /** Generate, flipping to Cancel while a render is queued or running. */
 export function GenerateButton({ compact = false }: { compact?: boolean }) {
-  const { hasActiveJob, isGenerating, params, handleGenerate, handleCancel, editBlock, videoMissing } = useVideoForm()
+  const { hasActiveJob, isGenerating, params, handleGenerate, handleCancel, editBlock, videoMissing, page, cutting, task } = useVideoForm()
+  // Edit Video: what the button does is the task's (a tool needs no H3 model either).
+  const edit = page === 'edit'
+  const versions = Math.min(4, Math.max(1, params.versions ?? 1))
+  const editLabel = task.tool === 'swap-face' ? 'Swap faces' : task.tool ? task.label : versions > 1 ? `Generate ${versions} versions` : 'Generate'
   const size = compact ? 'h-8 px-4 text-sm font-semibold' : 'w-full h-11 text-base font-bold'
 
-  if (hasActiveJob) {
+  // Cut never touches ComfyUI, so a render of this page does not stand in its way.
+  if (hasActiveJob && !(edit && task.tool === 'cut')) {
     return (
       <Button variant="destructive" className={`${size} shadow-lg`} onClick={handleCancel}>
         <Square className={`${compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} mr-2 fill-current`} /> Cancel
       </Button>
     )
   }
-  if (videoMissing?.model) {
+  if (videoMissing?.model && !(edit && task.tool)) {
     return <DownloadModelButton model={videoMissing.model} compact={compact} className={`${size} shadow-lg shadow-primary/25`} />
   }
-  if (videoMissing) {
+  if (videoMissing && !(edit && task.tool)) {
     return (
       <Button className={`${size} shadow-lg`} disabled title={`Missing: ${videoMissing.files.join(', ')}`}>
         Model files missing — get them on the Models page
@@ -1436,459 +1518,16 @@ export function GenerateButton({ compact = false }: { compact?: boolean }) {
     <Button
       className={`${size} shadow-lg shadow-primary/25 transition-shadow hover:shadow-primary/40`}
       onClick={handleGenerate}
-      disabled={isGenerating || !editHasInstruction(params) || !!editBlock}
+      // Edit Video's own check (editBlock) knows which task needs words: a tool, or Outfit from a picture, has none.
+      disabled={isGenerating || cutting || (page === 'video' && !editHasInstruction(params)) || !!editBlock}
       title={editBlock ?? undefined}
     >
       {isGenerating ? (
         <><Loader2 className={`${compact ? 'h-4 w-4' : 'h-5 w-5'} mr-2 animate-spin`} /> Queuing…</>
       ) : (
-        <><Clapperboard className={`${compact ? 'h-4 w-4' : 'h-5 w-5'} mr-2`} /> Generate video</>
+        <><Clapperboard className={`${compact ? 'h-4 w-4' : 'h-5 w-5'} mr-2`} /> {edit ? editLabel : 'Generate video'}</>
       )}
     </Button>
-  )
-}
-
-/**
- * Edit mode: the clip, what kind of edit, and its facts. The instruction is the
- * ordinary prompt box below (relabelled), so editing a prompt works as anywhere else.
- */
-function EditPanel() {
-  const { params, setParams, editReady, editBlock } = useVideoForm()
-  const source = params.editSource
-  const probed = !!params.editSourceFrames
-
-  // Probe whenever a source arrives without its facts — an upload here, or a
-  // clip handed over by the gallery's "Edit video".
-  useEffect(() => {
-    if (!source || probed) return
-    let alive = true
-    fetch('/api/video/probe', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(editSourceRef(source)),
-    })
-      .then(async (r) => {
-        const j = await r.json()
-        if (!r.ok) throw new Error(j.error ?? r.statusText)
-        return j as { width: number; height: number; frames: number; hasAudio: boolean }
-      })
-      .then((f) => {
-        if (!alive) return
-        setParams((p) => p.editSource === source
-          ? { ...p, editSourceWidth: f.width, editSourceHeight: f.height, editSourceFrames: f.frames, editSourceHasAudio: f.hasAudio }
-          : p)
-      })
-      .catch((e) => { if (alive) toast.error(`Could not read the clip: ${e instanceof Error ? e.message : String(e)}`) })
-    return () => { alive = false }
-  }, [source, probed, setParams])
-
-  const block = editBlockReason(params)
-  const loose = params.editFollow === 'loose'
-  // What renders — Loosely is "Change something" only.
-  const kind = h3EditKind(params)
-  // Recomputed every render, never stored: it follows the tier and the join.
-  const plan = h3EditPlan(params)
-  const parts = plan?.length ?? 1
-  // What will render, not what was clicked: a first frame forces Seamless.
-  const join = plan?.[1]?.overlap === EDIT_JOIN_OVERLAP.fast ? 'fast' : 'seamless'
-  const joinLocked = !!params.editFirstFrame && kind === 'vfx' && !loose
-
-  return (
-    <div className="space-y-3">
-      <div className="space-y-1.5">
-        <FieldLabel>Clip to edit — up to 15 s</FieldLabel>
-        <RefFileInput
-          accept="video/*"
-          label="Pick a clip"
-          value={source ? editSourceRef(source).filename : undefined}
-          onChange={(f) => setParams((p) => ({
-            ...p, editSource: f, editSourceWidth: undefined, editSourceHeight: undefined,
-            editSourceFrames: undefined, editSourceHasAudio: undefined,
-            // A first frame belongs to the clip it was cut from.
-            editFirstFrame: undefined,
-          }))}
-        />
-        {source && probed && !block && (
-          <p className="text-[11px] text-muted-foreground">
-            {params.editSourceWidth}×{params.editSourceHeight}, {(params.editSourceFrames! / 24).toFixed(1)} s
-            {params.editSourceHasAudio ? ' — its sound is kept' : ' — no sound, H3 makes a soundtrack'}
-            {parts > 1 && ` · renders in ${parts} parts, joined automatically`}
-          </p>
-        )}
-        {block && source && <p className="text-[11px] text-destructive">{block}</p>}
-        {!block && editBlock && <p className="text-[11px] text-destructive">{editBlock}</p>}
-      </div>
-      <div className="space-y-1.5">
-        <FieldLabel>Follow the original</FieldLabel>
-        <div className="grid grid-cols-2 gap-2">
-          {(['exact', 'loose'] as const).map((f) => (
-            <Button
-              key={f}
-              variant={(loose ? 'loose' : 'exact') === f ? 'default' : 'outline'}
-              className="h-9 text-xs"
-              onClick={() => setParams((p) => withEditKindChange(p, { editFollow: f }))}
-            >
-              {f === 'exact' ? 'Exactly' : 'Loosely'}
-            </Button>
-          ))}
-        </div>
-        <p className="text-[11px] text-muted-foreground">
-          {loose
-            ? 'Re-performs the clip from its motion — faster, can change a person\u2019s build, follows poses and framing more loosely. \u201cChange something\u201d only; works best with Describe pictures on.'
-            : 'Keeps the take: same motion, framing and timing, only what you ask for changes.'}
-        </p>
-      </div>
-      <div className="space-y-1.5">
-        <FieldLabel>Edit</FieldLabel>
-        <div className="grid grid-cols-3 gap-2">
-          {(['vfx', 'style', 'head'] as const).map((k) => (
-            <Button
-              key={k}
-              variant={kind === k ? 'default' : 'outline'}
-              className={`h-9 text-xs${editReady[k] || (loose && k === 'vfx') ? '' : ' opacity-60'}`}
-              disabled={loose && k !== 'vfx'}
-              title={loose && k !== 'vfx' ? 'Exactly only' : editReady[k] ? undefined : 'Install this Edit LoRA on the Models page'}
-              onClick={() => { if (editReady[k]) setParams((p) => withEditKindChange(p, { editKind: k })) }}
-            >
-              {k === 'vfx' ? 'Change something' : k === 'style' ? 'Restyle' : 'Swap head'}
-            </Button>
-          ))}
-        </div>
-      </div>
-      <EditPicturesRow />
-      {kind === 'vfx' && !loose && (
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-1">
-            <FieldLabel>Start from an edited first frame (optional)</FieldLabel>
-            <InfoTip>
-              <p>
-                The clip&rsquo;s first frame, already changed the way you want (for example on Edit
-                Image). The edit carries it through the whole clip.
-              </p>
-            </InfoTip>
-          </div>
-          <SourceImageInput
-            value={params.editFirstFrame}
-            previewUrl={params.editFirstFrame ? inputViewUrl(params.editFirstFrame) : undefined}
-            onChange={(f) => setParams((p) => ({ ...p, editFirstFrame: f }))}
-            onB64={() => {}}
-            onDims={() => {}}
-            disabled={!editReady.ffp}
-            disabledHint="Install the First-frame Edit LoRA on the Models page"
-            hint="The clip’s first frame, already edited — drag & drop supported."
-          />
-        </div>
-      )}
-      {parts > 1 && (
-        <div className="space-y-1.5">
-          <FieldLabel>Joins</FieldLabel>
-          <div className="grid grid-cols-2 gap-2">
-            {(['seamless', 'fast'] as const).map((j) => (
-              <Button
-                key={j}
-                variant={join === j ? 'default' : 'outline'}
-                className="h-9 text-xs"
-                disabled={j === 'fast' && joinLocked}
-                onClick={() => setParams((p) => ({ ...p, editJoin: j }))}
-              >
-                {j === 'seamless' ? 'Seamless' : 'Fast'}
-              </Button>
-            ))}
-          </div>
-          <p className="text-[11px] text-muted-foreground">
-            {joinLocked
-              ? 'With a first frame the parts always join seamlessly — each part starts from the one before.'
-              : join === 'fast'
-              ? 'Parts render on their own — quicker; a big change can show a small jump where they meet.'
-              : 'Each part continues from the last 1.6 s of the one before — no visible joins, about a quarter more render time.'}
-          </p>
-        </div>
-      )}
-    </div>
-  )
-}
-
-/**
- * Edit's pictures and what each is for. Own params, not reference mode's — a
- * picture left there must never reach an edit. A Person picture is checked for
- * a face once, and only then is the in-graph face swap offered (a faceless
- * reference would fail the render at its last step).
- */
-function EditPicturesRow() {
-  const { params, setParams } = useVideoForm()
-  const { probe, detectPictureFace } = useVideoFaceSwap()
-  const pictures = params.editPictures ?? []
-  const head = h3EditKind(params) === 'head'
-  const max = head ? 1 : H3_EDIT_PICTURE_MAX
-  const [shown, setShown] = useState(1)
-  // A filled slot can sit past `shown` after a remount — never hide one, it renders.
-  const lastFilled = pictures.reduce((n, f, i) => (f ? i : n), -1)
-  // Swap head shows the one slot the builder renders: the Person picture, else
-  // the first in role order (`h3EditPictures`).
-  const headPick = orderedRefImages(pictures, params.editPictureRoles)
-  const headSlot = (headPick.find((x) => x.role === 'character') ?? headPick[0])?.slot ?? 0
-  const slots = head
-    ? [headSlot]
-    : Array.from({ length: Math.min(max, Math.max(shown, lastFilled + 1)) }, (_, i) => i)
-  const [swapAvailable, setSwapAvailable] = useState(false)
-  const [checked, setChecked] = useState<{ file: string; found: boolean | null } | null>(null)
-  // Bumped on every upload and retry: an upload can overwrite a picture under the
-  // SAME name, and the check is keyed by name, so a name alone cannot tell.
-  const [checkRun, setCheckRun] = useState(0)
-
-  useEffect(() => {
-    let alive = true
-    void probe().then((c) => { if (alive) setSwapAvailable(c.available) })
-    return () => { alive = false }
-  }, [probe])
-
-  const person = h3EditPictures(params).find((x) => x.role === 'character')?.file
-  useEffect(() => {
-    if (!person || !swapAvailable || params.editFaceChecked === person) return
-    let alive = true
-    detectPictureFace(person)
-      .then((found) => {
-        if (!alive) return
-        setChecked({ file: person, found })
-        if (found) setParams((p) => ({ ...p, editFaceChecked: person }))
-      })
-      .catch(() => { if (alive) setChecked({ file: person, found: null }) })
-    return () => { alive = false }
-  }, [person, swapAvailable, params.editFaceChecked, checkRun, detectPictureFace, setParams])
-
-  const faceStatus = !person
-    ? null
-    : params.editFaceChecked === person
-      ? 'ok'
-      : checked?.file === person
-        ? (checked.found === false ? 'none' : 'error')
-        : 'checking'
-
-  const recheck = () => {
-    setChecked(null)
-    setCheckRun((n) => n + 1)
-  }
-
-  // ── Describe pictures (optional): Built-in (Krea2's 4B) or an Ollama vision model ──
-  // The words are what move a person — the edit LoRA takes only outfits and
-  // places from a picture (measured 2026-10-03).
-  const { describe } = useDescribePicture()
-  const [builtinReady, setBuiltinReady] = useState(false)
-  const [visionModels, setVisionModels] = useState<string[]>([])
-  const [availLoaded, setAvailLoaded] = useState(false)
-  const [describeErr, setDescribeErr] = useState<Record<number, string>>({})
-  // slot -> what is being described there, so a late answer for a replaced
-  // picture (or a changed role or describer) is dropped, never written.
-  const inflight = useRef(new Map<number, string>())
-  // slot -> the describe that failed there: not retried on every keystroke,
-  // only by "Describe again", a new picture, role or describer.
-  const failed = useRef(new Map<number, string>())
-  // slot -> uploads so far: a re-upload under the SAME name is a new picture.
-  const uploads = useRef(new Map<number, number>())
-  useEffect(() => {
-    let alive = true
-    void Promise.all([
-      fetch('/api/comfyui/object_info/CLIPLoader').then((r) => r.json()).catch(() => null),
-      fetch('/api/video/vision-models').then((r) => r.json()).catch(() => null),
-    ]).then(([clip, vm]) => {
-      if (!alive) return
-      const names: string[] = clip?.CLIPLoader?.input?.required?.clip_name?.[0] ?? []
-      setBuiltinReady(names.includes(KREA2_TEXT_ENCODER))
-      setVisionModels(Array.isArray(vm?.models) ? vm.models : [])
-      setAvailLoaded(true)
-    })
-    return () => { alive = false }
-  }, [])
-  const describeWith = params.editDescribeWith ?? ''
-  const describeOn = describeWith === 'builtin'
-    ? builtinReady
-    : describeWith.startsWith('ollama:') && visionModels.includes(describeWith.slice('ollama:'.length))
-  // A stored describer that is gone (model removed, Krea2 deleted) falls back to off.
-  useEffect(() => {
-    if (availLoaded && describeWith && !describeOn) setParams((p) => ({ ...p, editDescribeWith: undefined }))
-  }, [availLoaded, describeWith, describeOn, setParams])
-  const notes = params.editPictureNotes ?? []
-  // Reads the stable state fields, not the arrays rebuilt every render above, so
-  // it runs when a picture, role or note changes — not on every render.
-  const { editPictures, editPictureRoles, editPictureNotes } = params
-  useEffect(() => {
-    if (!describeOn) return
-    const pics = editPictures ?? []
-    const rls = editPictureRoles ?? []
-    const nts = editPictureNotes ?? []
-    const isHead = head
-    const order = orderedRefImages(pics, rls)
-    // Swap head describes only the one face that renders; otherwise every picture.
-    const targets = isHead ? [(order.find((x) => x.role === 'character') ?? order[0])?.slot ?? 0] : pics.map((_, i) => i)
-    for (const i of targets) {
-      const file = pics[i]
-      if (!file || nts[i] !== undefined) continue
-      const role = isHead ? 'character' : rls[i] ?? null
-      const key = `${file}#${uploads.current.get(i) ?? 0}|${role}|${describeWith}|${isHead}`
-      if (inflight.current.get(i) === key || failed.current.get(i) === key) continue
-      inflight.current.set(i, key)
-      describe(file, role, isHead, describeWith)
-        .then((text) => {
-          if (inflight.current.get(i) !== key) return
-          inflight.current.delete(i)
-          setDescribeErr((e) => ({ ...e, [i]: '' }))
-          setParams((p) => {
-            const nowRole = isHead ? 'character' : p.editPictureRoles?.[i] ?? null
-            if (p.editPictures?.[i] !== file || nowRole !== role || p.editDescribeWith !== describeWith) return p
-            // Typed while it was describing: the user's words win.
-            if (p.editPictureNotes?.[i] !== undefined) return p
-            const next = [...(p.editPictureNotes ?? [])]
-            next[i] = text
-            return { ...p, editPictureNotes: next }
-          })
-        })
-        .catch((err) => {
-          if (inflight.current.get(i) !== key) return
-          inflight.current.delete(i)
-          failed.current.set(i, key)
-          setDescribeErr((e) => ({ ...e, [i]: err instanceof Error ? err.message : String(err) }))
-        })
-    }
-  }, [describeOn, describeWith, editPictures, editPictureRoles, editPictureNotes, head, describe, setParams])
-  const setNote = (i: number, note: string | undefined) => {
-    if (note === undefined) {
-      inflight.current.delete(i)
-      failed.current.delete(i)
-    }
-    setParams((p) => {
-      const next = [...(p.editPictureNotes ?? [])]
-      next[i] = note
-      return { ...p, editPictureNotes: next }
-    })
-  }
-
-  const setSlot = (i: number, file: string | undefined) => {
-    recheck()
-    uploads.current.set(i, (uploads.current.get(i) ?? 0) + 1)
-    setParams((p) => {
-      const files = [...(p.editPictures ?? [])]
-      files[i] = file
-      const roles = [...(p.editPictureRoles ?? [])]
-      // The first picture defaults to the person — the common case; clearing a
-      // picture clears its role so the next one does not inherit it. Swap
-      // head's one slot is always the face.
-      if (!file) roles[i] = undefined
-      else if (head) roles[i] = 'character'
-      else if (!roles[i] && !roles.includes('character')) roles[i] = 'character'
-      const notesNext = [...(p.editPictureNotes ?? [])]
-      notesNext[i] = undefined
-      // Any upload invalidates the face check, even under the same file name,
-      // and the old picture's description.
-      return { ...p, editPictures: files, editPictureRoles: roles, editFaceChecked: undefined, editPictureNotes: notesNext }
-    })
-  }
-
-  return (
-    <div className="space-y-1.5">
-      <FieldLabel>{head ? 'Face picture — the new head' : 'Pictures (optional) — a person, outfit, place…'}</FieldLabel>
-      <select
-        className="h-7 w-full rounded border border-border bg-background px-1.5 text-[11px] text-muted-foreground"
-        value={describeOn ? describeWith : ''}
-        onChange={(e) => {
-          inflight.current.clear()
-          failed.current.clear()
-          setDescribeErr({})
-          // A new describer describes every picture again.
-          setParams((p) => ({ ...p, editDescribeWith: e.target.value || undefined, editPictureNotes: undefined }))
-        }}
-        aria-label="Describe pictures"
-        title="Writes a description of each picture into the prompt — the edit takes a person's look only from words."
-      >
-        <option value="">Describe pictures: off</option>
-        <option value="builtin" disabled={!builtinReady}>
-          {builtinReady ? 'Describe with the built-in model (Krea2)' : 'Built-in model — install Krea2 on the Models page'}
-        </option>
-        {visionModels.map((m) => <option key={m} value={`ollama:${m}`}>Describe with Ollama: {m}</option>)}
-      </select>
-      {slots.map((i) => (
-        <div key={i} className="space-y-1">
-          {!head && pictures[i] && (
-            <select
-              className="h-6 rounded border border-border bg-background px-1 text-[11px] text-muted-foreground"
-              value={params.editPictureRoles?.[i] ?? ''}
-              onChange={(e) => setParams((p) => {
-                const roles = [...(p.editPictureRoles ?? [])]
-                roles[i] = e.target.value || undefined
-                // A different role asks a different question.
-                const notesNext = [...(p.editPictureNotes ?? [])]
-                notesNext[i] = undefined
-                return { ...p, editPictureRoles: roles, editPictureNotes: notesNext }
-              })}
-              aria-label={`What picture ${i + 1} is for`}
-            >
-              <option value="">What is it for?</option>
-              {/* ponytail: no face close-up in Edit — its pictures go through the edit LoRA and the in-graph swap, never measured with one. */}
-              {H3_REF_ROLES.filter((r) => r.id !== 'face').map((r) => <option key={r.id} value={r.id}>{r.id === 'character' ? 'Person' : r.label}</option>)}
-            </select>
-          )}
-          <SourceImageInput
-            value={pictures[i]}
-            previewUrl={pictures[i] ? inputViewUrl(pictures[i]) : undefined}
-            onChange={(f) => setSlot(i, f)}
-            onB64={() => {}}
-            onDims={() => {}}
-            hint={head ? 'A clear picture of the new face — drag & drop supported.' : 'A person, an outfit or a place — drag & drop supported.'}
-          />
-          {describeOn && pictures[i] && (
-            <div className="space-y-0.5">
-              <textarea
-                className="w-full rounded border border-border bg-background px-2 py-1 text-[11px]"
-                rows={2}
-                value={notes[i] ?? ''}
-                placeholder={notes[i] === undefined ? 'describing…' : 'No description — type one, or describe again.'}
-                onChange={(e) => setNote(i, e.target.value)}
-                aria-label={`Description of picture ${i + 1}`}
-              />
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => { setDescribeErr((e) => ({ ...e, [i]: '' })); setNote(i, undefined) }} className="text-[11px] text-muted-foreground underline hover:text-foreground">
-                  Describe again
-                </button>
-                {describeErr[i] && <span className="text-[11px] text-destructive">{describeErr[i]}</span>}
-              </div>
-            </div>
-          )}
-        </div>
-      ))}
-      {!head && slots.length < max && (
-        <button
-          type="button"
-          onClick={() => setShown(Math.min(slots.length + 1, max))}
-          className="w-full rounded-lg border border-dashed border-border py-1.5 text-xs text-muted-foreground hover:bg-muted/40"
-        >
-          + Add picture
-        </button>
-      )}
-      {person && h3EditKind(params) !== 'style' && swapAvailable && (
-        <ToggleRow
-          label="Also swap the face to this person"
-          on={params.editSwapFace !== false && faceStatus === 'ok'}
-          disabled={faceStatus !== 'ok'}
-          note={faceStatus === 'checking' ? 'checking the face…' : faceStatus === 'none' ? 'no face found in this picture' : faceStatus === 'error' ? 'could not check' : undefined}
-          title="Edits change hair, outfit and body but only half the face; this swaps the face to the picture afterwards, in the same job."
-          onChange={(on) => setParams((p) => ({ ...p, editSwapFace: on }))}
-        />
-      )}
-      {faceStatus === 'error' && h3EditKind(params) !== 'style' && swapAvailable && (
-        <button type="button" onClick={recheck} className="text-[11px] text-muted-foreground underline hover:text-foreground">
-          Check the face again
-        </button>
-      )}
-      {/* Measured 2026-10-03: the edit LoRA takes outfits and places from a
-          picture, but not a person's identity — the face comes from the swap,
-          the rest of the look from the words. */}
-      {person && !head && h3EditKind(params) !== 'style' && (
-        <p className="text-[11px] text-muted-foreground">
-          {describeOn
-            ? 'The face comes from this picture, the rest of the look from its description.'
-            : 'The face comes from this picture. Describe the new hair and clothes in the instruction — or switch on Describe pictures.'}
-        </p>
-      )}
-    </div>
   )
 }
 
@@ -1899,7 +1538,7 @@ function EditPicturesRow() {
  * an image to build the vision-pass thumbnail, which throws on an mp4 or a wav.
  * There is nothing to preview here either, so this shows the filename instead.
  */
-function RefFileInput({
+export function RefFileInput({
   value, accept, label, onChange, disabled = false,
 }: {
   value?: string
@@ -2080,7 +1719,8 @@ export function ReferencePanel({ simple = false }: { simple?: boolean } = {}) {
 
   const [shown, setShown] = useState(2)
   const [openVideos, setOpenVideos] = useState(false)
-  const [openAudios, setOpenAudios] = useState(false)
+  // Open when a sound is already there (Generate Audio's hand-off arrives with one).
+  const [openAudios, setOpenAudios] = useState(() => audios.some(Boolean))
 
   const used = h3RefCount(params)
   const spent = used >= H3_REF_BUDGET
@@ -2097,11 +1737,13 @@ export function ReferencePanel({ simple = false }: { simple?: boolean } = {}) {
       // next picture dropped in this slot silently inherits the old one's job,
       // and the only tell is a dropdown nobody looks at twice.
       const roles = key === 'refImages' && !filename ? { refImageRoles: cleared(p.refImageRoles, i) } : {}
-      return { ...p, [key]: next, ...roles }
+      // A sound's role (a voice, or an exact line with its words) belongs to that file: any change drops it.
+      const audioRoles = key === 'refAudios' ? { refAudioRoles: cleared(p.refAudioRoles, i) } : {}
+      return { ...p, [key]: next, ...roles, ...audioRoles }
     })
 
   /** `list` with index `i` emptied, or undefined if there was nothing to empty. */
-  const cleared = (list: (string | undefined)[] | undefined, i: number) => {
+  const cleared = <T,>(list: (T | undefined)[] | undefined, i: number) => {
     if (!list?.[i]) return list
     const next = [...list]
     next[i] = undefined
@@ -2224,6 +1866,11 @@ export function ReferencePanel({ simple = false }: { simple?: boolean } = {}) {
           <div key={i} className="space-y-1">
             <p className="font-mono text-[11px] text-muted-foreground">
               {tag(audios, i, 'Audio') ?? `Audio slot ${i + 1} — empty`}
+              {audios[i] && params.refAudioRoles?.[i] && (
+                <span className="ml-2 font-sans text-primary">
+                  {params.refAudioRoles[i]!.kind === 'voice' ? 'voice' : `exact line: “${(params.refAudioRoles[i] as { words: string }).words}”`}
+                </span>
+              )}
             </p>
             <RefFileInput
               value={audios[i]}

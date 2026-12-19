@@ -6,6 +6,12 @@ vi.mock('@/lib/comfyui/client', () => ({
   cancelPrompt: vi.fn(async () => ({})),
 }))
 
+/** The GPU guard (gpu-turn.ts, tested there): here only whether the built-in writer goes through it. */
+const guard = vi.hoisted(() => ({ refusal: null as string | null, calls: 0 }))
+vi.mock('@/lib/ai-writers/gpu-turn', () => ({
+  guarded: (submit: (refusal: string | null) => Promise<unknown>) => { guard.calls++; return submit(guard.refusal) },
+}))
+
 import { cancelPrompt, getHistory, queuePrompt } from '@/lib/comfyui/client'
 import { buildWriterGraph, runBuiltinWriter, WriterTimeout } from './writer'
 
@@ -15,6 +21,8 @@ beforeEach(() => {
   vi.mocked(queuePrompt).mockReset().mockResolvedValue({ prompt_id: 'p1', number: 1, node_errors: {} } as never)
   vi.mocked(getHistory).mockReset()
   vi.mocked(cancelPrompt).mockClear()
+  guard.refusal = null
+  guard.calls = 0
 })
 
 describe('buildWriterGraph', () => {
@@ -42,6 +50,16 @@ describe('runBuiltinWriter', () => {
       p1: { status: { completed: false, status_str: 'error', messages: [['execution_error', { exception_message: 'CUDA out of memory' }]] }, outputs: {} },
     } as never)
     await expect(runBuiltinWriter(msgs, { intervalMs: 1 })).rejects.toThrow('CUDA out of memory')
+  })
+
+  it('queues through the GPU guard, and a refusal stops it before ComfyUI', async () => {
+    vi.mocked(getHistory).mockResolvedValue({ p1: { status: { completed: true }, outputs: { 'pw:out': { text: ['ok'] } } } } as never)
+    await runBuiltinWriter(msgs, { intervalMs: 1 })
+    expect(guard.calls).toBe(1)
+    guard.refusal = 'KoboldCpp (http://127.0.0.1:5001) still holds the GPU'
+    vi.mocked(queuePrompt).mockClear()
+    await expect(runBuiltinWriter(msgs, { intervalMs: 1 })).rejects.toThrow('KoboldCpp (http://127.0.0.1:5001) still holds the GPU')
+    expect(queuePrompt).not.toHaveBeenCalled()
   })
 
   it('gives up at the deadline and takes its job back out of the queue', async () => {

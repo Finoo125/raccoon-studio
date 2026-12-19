@@ -213,13 +213,14 @@ function folderStamp(): number {
 // ---------------------------------------------------------------------------
 function scanRaw(prev: GalleryImage[] = []): GalleryImage[] {
   const imagesBase = getImagesDir()
-  if (!fs.existsSync(imagesBase)) return []
+  // No images folder (only videos made yet): no pictures, and the videos below are still listed.
+  const imageFolders = fs.existsSync(imagesBase) ? discoverWorkflowFolders(imagesBase) : []
 
   const prevById = new Map(prev.map((p) => [p.id, p]))
   const sidecars = readAllSidecars()
   const results: GalleryImage[] = []
 
-  for (const wf of discoverWorkflowFolders(imagesBase)) {
+  for (const wf of imageFolders) {
     const wfDir = path.join(imagesBase, wf)
 
     const dateFolders = fs.readdirSync(wfDir).filter((d) => {

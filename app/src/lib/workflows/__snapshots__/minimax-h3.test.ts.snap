@@ -1,0 +1,1526 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`edit graphs without a task > a Change something + first-frame job 1`] = `
+{
+  "1": {
+    "_meta": {
+      "title": "Load Diffusion Model",
+    },
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+      "weight_dtype": "default",
+    },
+  },
+  "10": {
+    "_meta": {
+      "title": "RandomNoise",
+    },
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 42,
+    },
+  },
+  "100": {
+    "_meta": {
+      "title": "Edit <Picture 1>",
+    },
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "first.png",
+    },
+  },
+  "101": {
+    "_meta": {
+      "title": "Edit <Picture 2> (outfit)",
+    },
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "fit.png",
+    },
+  },
+  "102": {
+    "_meta": {
+      "title": "<Picture 2> without its face",
+    },
+    "class_type": "RaccoonHeadlessReference",
+    "inputs": {
+      "image": [
+        "101",
+        0,
+      ],
+    },
+  },
+  "103": {
+    "_meta": {
+      "title": "Edit <Picture 3> (location)",
+    },
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "beach.png",
+    },
+  },
+  "104": {
+    "_meta": {
+      "title": "LoRA",
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "minimax_h3_vfx_edit_v1.0_r128_ffp.safetensors",
+      "model": [
+        "1",
+        0,
+      ],
+      "strength_model": 1,
+    },
+  },
+  "105": {
+    "_meta": {
+      "title": "Clip to edit",
+    },
+    "class_type": "VHS_LoadVideo",
+    "inputs": {
+      "custom_height": 480,
+      "custom_width": 864,
+      "force_rate": 24,
+      "frame_load_cap": 124,
+      "select_every_nth": 1,
+      "skip_first_frames": 0,
+      "video": "video/MinimaxH3/2026-09-06/cafe.mp4 [output]",
+    },
+  },
+  "106": {
+    "_meta": {
+      "title": "Anchor the whole clip at frame 0",
+    },
+    "class_type": "MiniMaxH3AddGuide",
+    "inputs": {
+      "frame_idx": 0,
+      "image": [
+        "105",
+        0,
+      ],
+      "latent": [
+        "6",
+        1,
+      ],
+      "positive": [
+        "6",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+    },
+  },
+  "11": {
+    "_meta": {
+      "title": "SamplerCustomAdvanced",
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "guider": [
+        "9",
+        0,
+      ],
+      "latent_image": [
+        "6",
+        1,
+      ],
+      "noise": [
+        "10",
+        0,
+      ],
+      "sampler": [
+        "7",
+        0,
+      ],
+      "sigmas": [
+        "8",
+        0,
+      ],
+    },
+  },
+  "12": {
+    "_meta": {
+      "title": "Decode video",
+    },
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "11",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+    },
+  },
+  "13": {
+    "_meta": {
+      "title": "Decode audio",
+    },
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+      "samples": [
+        "11",
+        0,
+      ],
+      "vae": [
+        "4",
+        0,
+      ],
+    },
+  },
+  "14": {
+    "_meta": {
+      "title": "CreateVideo",
+    },
+    "class_type": "CreateVideo",
+    "inputs": {
+      "audio": [
+        "105",
+        2,
+      ],
+      "fps": 24,
+      "images": [
+        "12",
+        0,
+      ],
+    },
+  },
+  "15": {
+    "_meta": {
+      "title": "Save Video",
+    },
+    "class_type": "SaveVideo",
+    "inputs": {
+      "filename_prefix": "video/MinimaxH3/%year%-%month%-%day%/%hour%%minute%%second%-MinimaxH3_",
+      "format": "mp4",
+      "format.codec": "h264",
+      "format.codec.encoding": "re-encode",
+      "format.codec.encoding.crf": 12,
+      "video": [
+        "14",
+        0,
+      ],
+    },
+  },
+  "2": {
+    "_meta": {
+      "title": "Load Text Encoder",
+    },
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "device": "default",
+      "type": "minimax",
+    },
+  },
+  "3": {
+    "_meta": {
+      "title": "Load Video VAE",
+    },
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_fp16.safetensors",
+    },
+  },
+  "4": {
+    "_meta": {
+      "title": "Load Audio VAE",
+    },
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_audio_vae_fp32.safetensors",
+    },
+  },
+  "6": {
+    "_meta": {
+      "title": "MiniMax H3 reference conditioning + latent",
+    },
+    "class_type": "MiniMaxH3ReferenceToVideo",
+    "inputs": {
+      "audio_vae": [
+        "4",
+        0,
+      ],
+      "clip": [
+        "2",
+        0,
+      ],
+      "height": 480,
+      "length": 124,
+      "prompt": "vfx_edit: Change her blazer into a red leather jacket <Picture 1> is the edited first frame. The new outfit is the one shown in <Picture 2>. The new surroundings are the ones shown in <Picture 3>.",
+      "ref_image_size": "match",
+      "ref_images.ref_image_0": [
+        "100",
+        0,
+      ],
+      "ref_images.ref_image_1": [
+        "102",
+        0,
+      ],
+      "ref_images.ref_image_2": [
+        "103",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+      "width": 864,
+    },
+  },
+  "7": {
+    "_meta": {
+      "title": "KSamplerSelect",
+    },
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "res_multistep",
+    },
+  },
+  "8": {
+    "_meta": {
+      "title": "BasicScheduler",
+    },
+    "class_type": "BasicScheduler",
+    "inputs": {
+      "denoise": 1,
+      "model": [
+        "104",
+        0,
+      ],
+      "scheduler": "simple",
+      "steps": 20,
+    },
+  },
+  "9": {
+    "_meta": {
+      "title": "BasicGuider",
+    },
+    "class_type": "BasicGuider",
+    "inputs": {
+      "conditioning": [
+        "106",
+        0,
+      ],
+      "model": [
+        "104",
+        0,
+      ],
+    },
+  },
+}
+`;
+
+exports[`edit graphs without a task > a first-frame edit 1`] = `
+{
+  "1": {
+    "_meta": {
+      "title": "Load Diffusion Model",
+    },
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+      "weight_dtype": "default",
+    },
+  },
+  "10": {
+    "_meta": {
+      "title": "RandomNoise",
+    },
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 42,
+    },
+  },
+  "100": {
+    "_meta": {
+      "title": "Edit <Picture 1>",
+    },
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "first.png",
+    },
+  },
+  "101": {
+    "_meta": {
+      "title": "Edit <Picture 2> (outfit)",
+    },
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "fit.png",
+    },
+  },
+  "102": {
+    "_meta": {
+      "title": "<Picture 2> without its face",
+    },
+    "class_type": "RaccoonHeadlessReference",
+    "inputs": {
+      "image": [
+        "101",
+        0,
+      ],
+    },
+  },
+  "103": {
+    "_meta": {
+      "title": "Edit <Picture 3> (location)",
+    },
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "beach.png",
+    },
+  },
+  "104": {
+    "_meta": {
+      "title": "LoRA",
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "minimax_h3_vfx_edit_v1.0_r128_ffp.safetensors",
+      "model": [
+        "1",
+        0,
+      ],
+      "strength_model": 1,
+    },
+  },
+  "105": {
+    "_meta": {
+      "title": "Clip to edit",
+    },
+    "class_type": "VHS_LoadVideo",
+    "inputs": {
+      "custom_height": 480,
+      "custom_width": 864,
+      "force_rate": 24,
+      "frame_load_cap": 124,
+      "select_every_nth": 1,
+      "skip_first_frames": 0,
+      "video": "video/MinimaxH3/2026-09-06/cafe.mp4 [output]",
+    },
+  },
+  "106": {
+    "_meta": {
+      "title": "Anchor the whole clip at frame 0",
+    },
+    "class_type": "MiniMaxH3AddGuide",
+    "inputs": {
+      "frame_idx": 0,
+      "image": [
+        "105",
+        0,
+      ],
+      "latent": [
+        "6",
+        1,
+      ],
+      "positive": [
+        "6",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+    },
+  },
+  "11": {
+    "_meta": {
+      "title": "SamplerCustomAdvanced",
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "guider": [
+        "9",
+        0,
+      ],
+      "latent_image": [
+        "6",
+        1,
+      ],
+      "noise": [
+        "10",
+        0,
+      ],
+      "sampler": [
+        "7",
+        0,
+      ],
+      "sigmas": [
+        "8",
+        0,
+      ],
+    },
+  },
+  "12": {
+    "_meta": {
+      "title": "Decode video",
+    },
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "11",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+    },
+  },
+  "13": {
+    "_meta": {
+      "title": "Decode audio",
+    },
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+      "samples": [
+        "11",
+        0,
+      ],
+      "vae": [
+        "4",
+        0,
+      ],
+    },
+  },
+  "14": {
+    "_meta": {
+      "title": "CreateVideo",
+    },
+    "class_type": "CreateVideo",
+    "inputs": {
+      "audio": [
+        "105",
+        2,
+      ],
+      "fps": 24,
+      "images": [
+        "12",
+        0,
+      ],
+    },
+  },
+  "15": {
+    "_meta": {
+      "title": "Save Video",
+    },
+    "class_type": "SaveVideo",
+    "inputs": {
+      "filename_prefix": "video/MinimaxH3/%year%-%month%-%day%/%hour%%minute%%second%-MinimaxH3_",
+      "format": "mp4",
+      "format.codec": "h264",
+      "format.codec.encoding": "re-encode",
+      "format.codec.encoding.crf": 12,
+      "video": [
+        "14",
+        0,
+      ],
+    },
+  },
+  "2": {
+    "_meta": {
+      "title": "Load Text Encoder",
+    },
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "device": "default",
+      "type": "minimax",
+    },
+  },
+  "3": {
+    "_meta": {
+      "title": "Load Video VAE",
+    },
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_fp16.safetensors",
+    },
+  },
+  "4": {
+    "_meta": {
+      "title": "Load Audio VAE",
+    },
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_audio_vae_fp32.safetensors",
+    },
+  },
+  "6": {
+    "_meta": {
+      "title": "MiniMax H3 reference conditioning + latent",
+    },
+    "class_type": "MiniMaxH3ReferenceToVideo",
+    "inputs": {
+      "audio_vae": [
+        "4",
+        0,
+      ],
+      "clip": [
+        "2",
+        0,
+      ],
+      "height": 480,
+      "length": 124,
+      "prompt": "vfx_edit: Change her blazer into a red leather jacket <Picture 1> is the edited first frame. The new outfit is the one shown in <Picture 2>. The new surroundings are the ones shown in <Picture 3>.",
+      "ref_image_size": "match",
+      "ref_images.ref_image_0": [
+        "100",
+        0,
+      ],
+      "ref_images.ref_image_1": [
+        "102",
+        0,
+      ],
+      "ref_images.ref_image_2": [
+        "103",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+      "width": 864,
+    },
+  },
+  "7": {
+    "_meta": {
+      "title": "KSamplerSelect",
+    },
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "res_multistep",
+    },
+  },
+  "8": {
+    "_meta": {
+      "title": "BasicScheduler",
+    },
+    "class_type": "BasicScheduler",
+    "inputs": {
+      "denoise": 1,
+      "model": [
+        "104",
+        0,
+      ],
+      "scheduler": "simple",
+      "steps": 20,
+    },
+  },
+  "9": {
+    "_meta": {
+      "title": "BasicGuider",
+    },
+    "class_type": "BasicGuider",
+    "inputs": {
+      "conditioning": [
+        "106",
+        0,
+      ],
+      "model": [
+        "104",
+        0,
+      ],
+    },
+  },
+}
+`;
+
+exports[`edit graphs without a task > a head edit with a described face picture 1`] = `
+{
+  "1": {
+    "_meta": {
+      "title": "Load Diffusion Model",
+    },
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+      "weight_dtype": "default",
+    },
+  },
+  "10": {
+    "_meta": {
+      "title": "RandomNoise",
+    },
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 42,
+    },
+  },
+  "100": {
+    "_meta": {
+      "title": "Edit <Picture 1> (character)",
+    },
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "face.png",
+    },
+  },
+  "101": {
+    "_meta": {
+      "title": "LoRA",
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "minimax_h3_head_swap_v1.0_r32.safetensors",
+      "model": [
+        "1",
+        0,
+      ],
+      "strength_model": 1,
+    },
+  },
+  "102": {
+    "_meta": {
+      "title": "Clip to edit",
+    },
+    "class_type": "VHS_LoadVideo",
+    "inputs": {
+      "custom_height": 480,
+      "custom_width": 864,
+      "force_rate": 24,
+      "frame_load_cap": 124,
+      "select_every_nth": 1,
+      "skip_first_frames": 0,
+      "video": "video/MinimaxH3/2026-09-06/cafe.mp4 [output]",
+    },
+  },
+  "103": {
+    "_meta": {
+      "title": "Anchor the whole clip at frame 0",
+    },
+    "class_type": "MiniMaxH3AddGuide",
+    "inputs": {
+      "frame_idx": 0,
+      "image": [
+        "102",
+        0,
+      ],
+      "latent": [
+        "6",
+        1,
+      ],
+      "positive": [
+        "6",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+    },
+  },
+  "11": {
+    "_meta": {
+      "title": "SamplerCustomAdvanced",
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "guider": [
+        "9",
+        0,
+      ],
+      "latent_image": [
+        "6",
+        1,
+      ],
+      "noise": [
+        "10",
+        0,
+      ],
+      "sampler": [
+        "7",
+        0,
+      ],
+      "sigmas": [
+        "8",
+        0,
+      ],
+    },
+  },
+  "12": {
+    "_meta": {
+      "title": "Decode video",
+    },
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "11",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+    },
+  },
+  "13": {
+    "_meta": {
+      "title": "Decode audio",
+    },
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+      "samples": [
+        "11",
+        0,
+      ],
+      "vae": [
+        "4",
+        0,
+      ],
+    },
+  },
+  "14": {
+    "_meta": {
+      "title": "CreateVideo",
+    },
+    "class_type": "CreateVideo",
+    "inputs": {
+      "audio": [
+        "102",
+        2,
+      ],
+      "fps": 24,
+      "images": [
+        "12",
+        0,
+      ],
+    },
+  },
+  "15": {
+    "_meta": {
+      "title": "Save Video",
+    },
+    "class_type": "SaveVideo",
+    "inputs": {
+      "filename_prefix": "video/MinimaxH3/%year%-%month%-%day%/%hour%%minute%%second%-MinimaxH3_",
+      "format": "mp4",
+      "format.codec": "h264",
+      "format.codec.encoding": "re-encode",
+      "format.codec.encoding.crf": 12,
+      "video": [
+        "14",
+        0,
+      ],
+    },
+  },
+  "2": {
+    "_meta": {
+      "title": "Load Text Encoder",
+    },
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "device": "default",
+      "type": "minimax",
+    },
+  },
+  "3": {
+    "_meta": {
+      "title": "Load Video VAE",
+    },
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_fp16.safetensors",
+    },
+  },
+  "4": {
+    "_meta": {
+      "title": "Load Audio VAE",
+    },
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_audio_vae_fp32.safetensors",
+    },
+  },
+  "6": {
+    "_meta": {
+      "title": "MiniMax H3 reference conditioning + latent",
+    },
+    "class_type": "MiniMaxH3ReferenceToVideo",
+    "inputs": {
+      "audio_vae": [
+        "4",
+        0,
+      ],
+      "clip": [
+        "2",
+        0,
+      ],
+      "height": 480,
+      "length": 124,
+      "prompt": "head_swap:
+
+subject_definitions:
+
+<Subject 1> is the reference head identity from <Picture 1>, including the complete head, facial identity, facial structure, head shape, hairstyle, hairline, skin appearance, proportions, and all distinctive visual features.
+
+Facial details of <Subject 1>:
+woman, fifties, short silver pixie cut
+
+<Subject 2> is the original person in <Video 1>, whose body, neck, clothing, pose, physical proportions below the head, actions, motion, timing, and interaction with the environment must remain unchanged.
+
+<Video 1> is the source video for the target video edit, providing the original body performance, motion, camera movement, framing, timing, lighting, environment, scene composition, and temporal structure.
+
+summary:
+
+[video editing + reference generation]
+
+The target video is an edited version of <Video 1>. Replace only the entire head of <Subject 2> with the reference head identity defined by <Subject 1> from <Picture 1>. Preserve the source video's body, clothing, performance, motion, camera behavior, environment, lighting, timing, and composition.
+
+retention_analysis:
+
+<Subject 1> (appears throughout the target video): attribute_transfer - the complete head identity from <Picture 1>, including facial identity, facial structure, hairstyle, head shape, proportions, skin appearance, and distinctive features, is transferred consistently onto the body of <Subject 2>.
+
+<Subject 2> (appears throughout the target video): partially_preserved - the original body, neck position, clothing, pose, motion, gestures, actions, and physical performance are preserved, while only the original head is replaced.
+
+<Video 1> (entire target timeline): partially_preserved - the original video timing, body motion, camera movement, framing, lighting, background, environment, scene composition, and temporal structure are preserved; only the subject's head appearance is modified.
+
+detailed_description:
+
+Preserve <Video 1> as the complete temporal and compositional foundation of the target video. <Subject 2> retains the exact original body, clothing, pose, body proportions, movement, gestures, actions, speed, timing, and interaction with the environment.
+
+Replace only the entire original head of <Subject 2> with <Subject 1>, the reference head identity from <Picture 1>. Preserve the complete recognizable identity of <Subject 1>, including facial structure, skull and head shape, hairstyle, hairline, skin appearance, facial proportions, eyes, eyebrows, nose, mouth, jawline, ears, and distinctive identifying features.
+
+The transferred head follows the original head motion and performance of <Subject 2> throughout <Video 1>, including head rotation, tilt, pitch, yaw, natural translation, facial orientation, gaze direction, and perspective changes. Maintain anatomically correct head scale and a seamless connection between the transferred head and the original neck.
+
+Preserve the lighting conditions of <Video 1> on the transferred head. Maintain strong temporal consistency across every frame. Do not alter the body, clothing, hands, pose, gestures, action, background, objects, environment, camera trajectory, framing, lens behavior, scene timing, or composition inherited from <Video 1>.
+
+overall_soundscape:
+
+Preserve the original audiovisual timing and visible action structure of <Video 1>. No visual modifications are made outside the head replacement.
+
+non_diegetic_music:
+N/A",
+      "ref_image_size": "match",
+      "ref_images.ref_image_0": [
+        "100",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+      "width": 864,
+    },
+  },
+  "7": {
+    "_meta": {
+      "title": "KSamplerSelect",
+    },
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "res_multistep",
+    },
+  },
+  "8": {
+    "_meta": {
+      "title": "BasicScheduler",
+    },
+    "class_type": "BasicScheduler",
+    "inputs": {
+      "denoise": 1,
+      "model": [
+        "101",
+        0,
+      ],
+      "scheduler": "simple",
+      "steps": 20,
+    },
+  },
+  "9": {
+    "_meta": {
+      "title": "BasicGuider",
+    },
+    "class_type": "BasicGuider",
+    "inputs": {
+      "conditioning": [
+        "103",
+        0,
+      ],
+      "model": [
+        "101",
+        0,
+      ],
+    },
+  },
+}
+`;
+
+exports[`edit graphs without a task > a style edit 1`] = `
+{
+  "1": {
+    "_meta": {
+      "title": "Load Diffusion Model",
+    },
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+      "weight_dtype": "default",
+    },
+  },
+  "10": {
+    "_meta": {
+      "title": "RandomNoise",
+    },
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 42,
+    },
+  },
+  "100": {
+    "_meta": {
+      "title": "LoRA",
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "minimax_h3_style_transfer_v1.0_r64.safetensors",
+      "model": [
+        "1",
+        0,
+      ],
+      "strength_model": 1,
+    },
+  },
+  "101": {
+    "_meta": {
+      "title": "Clip to edit",
+    },
+    "class_type": "VHS_LoadVideo",
+    "inputs": {
+      "custom_height": 480,
+      "custom_width": 864,
+      "force_rate": 24,
+      "frame_load_cap": 124,
+      "select_every_nth": 1,
+      "skip_first_frames": 0,
+      "video": "video/MinimaxH3/2026-09-06/cafe.mp4 [output]",
+    },
+  },
+  "102": {
+    "_meta": {
+      "title": "Anchor the whole clip at frame 0",
+    },
+    "class_type": "MiniMaxH3AddGuide",
+    "inputs": {
+      "frame_idx": 0,
+      "image": [
+        "101",
+        0,
+      ],
+      "latent": [
+        "6",
+        1,
+      ],
+      "positive": [
+        "6",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+    },
+  },
+  "11": {
+    "_meta": {
+      "title": "SamplerCustomAdvanced",
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "guider": [
+        "9",
+        0,
+      ],
+      "latent_image": [
+        "6",
+        1,
+      ],
+      "noise": [
+        "10",
+        0,
+      ],
+      "sampler": [
+        "7",
+        0,
+      ],
+      "sigmas": [
+        "8",
+        0,
+      ],
+    },
+  },
+  "12": {
+    "_meta": {
+      "title": "Decode video",
+    },
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "11",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+    },
+  },
+  "13": {
+    "_meta": {
+      "title": "Decode audio",
+    },
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+      "samples": [
+        "11",
+        0,
+      ],
+      "vae": [
+        "4",
+        0,
+      ],
+    },
+  },
+  "14": {
+    "_meta": {
+      "title": "CreateVideo",
+    },
+    "class_type": "CreateVideo",
+    "inputs": {
+      "audio": [
+        "101",
+        2,
+      ],
+      "fps": 24,
+      "images": [
+        "12",
+        0,
+      ],
+    },
+  },
+  "15": {
+    "_meta": {
+      "title": "Save Video",
+    },
+    "class_type": "SaveVideo",
+    "inputs": {
+      "filename_prefix": "video/MinimaxH3/%year%-%month%-%day%/%hour%%minute%%second%-MinimaxH3_",
+      "format": "mp4",
+      "format.codec": "h264",
+      "format.codec.encoding": "re-encode",
+      "format.codec.encoding.crf": 12,
+      "video": [
+        "14",
+        0,
+      ],
+    },
+  },
+  "2": {
+    "_meta": {
+      "title": "Load Text Encoder",
+    },
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "device": "default",
+      "type": "minimax",
+    },
+  },
+  "3": {
+    "_meta": {
+      "title": "Load Video VAE",
+    },
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_fp16.safetensors",
+    },
+  },
+  "4": {
+    "_meta": {
+      "title": "Load Audio VAE",
+    },
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_audio_vae_fp32.safetensors",
+    },
+  },
+  "6": {
+    "_meta": {
+      "title": "MiniMax H3 reference conditioning + latent",
+    },
+    "class_type": "MiniMaxH3ReferenceToVideo",
+    "inputs": {
+      "audio_vae": [
+        "4",
+        0,
+      ],
+      "clip": [
+        "2",
+        0,
+      ],
+      "height": 480,
+      "length": 124,
+      "prompt": "style_transfer: a hand-drawn anime style",
+      "ref_image_size": "match",
+      "vae": [
+        "3",
+        0,
+      ],
+      "width": 864,
+    },
+  },
+  "7": {
+    "_meta": {
+      "title": "KSamplerSelect",
+    },
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "res_multistep",
+    },
+  },
+  "8": {
+    "_meta": {
+      "title": "BasicScheduler",
+    },
+    "class_type": "BasicScheduler",
+    "inputs": {
+      "denoise": 1,
+      "model": [
+        "100",
+        0,
+      ],
+      "scheduler": "simple",
+      "steps": 20,
+    },
+  },
+  "9": {
+    "_meta": {
+      "title": "BasicGuider",
+    },
+    "class_type": "BasicGuider",
+    "inputs": {
+      "conditioning": [
+        "102",
+        0,
+      ],
+      "model": [
+        "100",
+        0,
+      ],
+    },
+  },
+}
+`;
+
+exports[`edit graphs without a task > a vfx edit with an outfit and a place picture 1`] = `
+{
+  "1": {
+    "_meta": {
+      "title": "Load Diffusion Model",
+    },
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+      "weight_dtype": "default",
+    },
+  },
+  "10": {
+    "_meta": {
+      "title": "RandomNoise",
+    },
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 42,
+    },
+  },
+  "100": {
+    "_meta": {
+      "title": "Edit <Picture 1> (outfit)",
+    },
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "fit.png",
+    },
+  },
+  "101": {
+    "_meta": {
+      "title": "<Picture 1> without its face",
+    },
+    "class_type": "RaccoonHeadlessReference",
+    "inputs": {
+      "image": [
+        "100",
+        0,
+      ],
+    },
+  },
+  "102": {
+    "_meta": {
+      "title": "Edit <Picture 2> (location)",
+    },
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "beach.png",
+    },
+  },
+  "103": {
+    "_meta": {
+      "title": "LoRA",
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "minimax_h3_vfx_edit_v1.0_r128.safetensors",
+      "model": [
+        "1",
+        0,
+      ],
+      "strength_model": 1,
+    },
+  },
+  "104": {
+    "_meta": {
+      "title": "Clip to edit",
+    },
+    "class_type": "VHS_LoadVideo",
+    "inputs": {
+      "custom_height": 480,
+      "custom_width": 864,
+      "force_rate": 24,
+      "frame_load_cap": 124,
+      "select_every_nth": 1,
+      "skip_first_frames": 0,
+      "video": "video/MinimaxH3/2026-09-06/cafe.mp4 [output]",
+    },
+  },
+  "105": {
+    "_meta": {
+      "title": "Anchor the whole clip at frame 0",
+    },
+    "class_type": "MiniMaxH3AddGuide",
+    "inputs": {
+      "frame_idx": 0,
+      "image": [
+        "104",
+        0,
+      ],
+      "latent": [
+        "6",
+        1,
+      ],
+      "positive": [
+        "6",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+    },
+  },
+  "11": {
+    "_meta": {
+      "title": "SamplerCustomAdvanced",
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "guider": [
+        "9",
+        0,
+      ],
+      "latent_image": [
+        "6",
+        1,
+      ],
+      "noise": [
+        "10",
+        0,
+      ],
+      "sampler": [
+        "7",
+        0,
+      ],
+      "sigmas": [
+        "8",
+        0,
+      ],
+    },
+  },
+  "12": {
+    "_meta": {
+      "title": "Decode video",
+    },
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "11",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+    },
+  },
+  "13": {
+    "_meta": {
+      "title": "Decode audio",
+    },
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+      "samples": [
+        "11",
+        0,
+      ],
+      "vae": [
+        "4",
+        0,
+      ],
+    },
+  },
+  "14": {
+    "_meta": {
+      "title": "CreateVideo",
+    },
+    "class_type": "CreateVideo",
+    "inputs": {
+      "audio": [
+        "104",
+        2,
+      ],
+      "fps": 24,
+      "images": [
+        "12",
+        0,
+      ],
+    },
+  },
+  "15": {
+    "_meta": {
+      "title": "Save Video",
+    },
+    "class_type": "SaveVideo",
+    "inputs": {
+      "filename_prefix": "video/MinimaxH3/%year%-%month%-%day%/%hour%%minute%%second%-MinimaxH3_",
+      "format": "mp4",
+      "format.codec": "h264",
+      "format.codec.encoding": "re-encode",
+      "format.codec.encoding.crf": 12,
+      "video": [
+        "14",
+        0,
+      ],
+    },
+  },
+  "2": {
+    "_meta": {
+      "title": "Load Text Encoder",
+    },
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "device": "default",
+      "type": "minimax",
+    },
+  },
+  "3": {
+    "_meta": {
+      "title": "Load Video VAE",
+    },
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_fp16.safetensors",
+    },
+  },
+  "4": {
+    "_meta": {
+      "title": "Load Audio VAE",
+    },
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_audio_vae_fp32.safetensors",
+    },
+  },
+  "6": {
+    "_meta": {
+      "title": "MiniMax H3 reference conditioning + latent",
+    },
+    "class_type": "MiniMaxH3ReferenceToVideo",
+    "inputs": {
+      "audio_vae": [
+        "4",
+        0,
+      ],
+      "clip": [
+        "2",
+        0,
+      ],
+      "height": 480,
+      "length": 124,
+      "prompt": "vfx_edit: Change her blazer into a red leather jacket The new outfit is the one shown in <Picture 1>. The new surroundings are the ones shown in <Picture 2>.",
+      "ref_image_size": "match",
+      "ref_images.ref_image_0": [
+        "101",
+        0,
+      ],
+      "ref_images.ref_image_1": [
+        "102",
+        0,
+      ],
+      "vae": [
+        "3",
+        0,
+      ],
+      "width": 864,
+    },
+  },
+  "7": {
+    "_meta": {
+      "title": "KSamplerSelect",
+    },
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "res_multistep",
+    },
+  },
+  "8": {
+    "_meta": {
+      "title": "BasicScheduler",
+    },
+    "class_type": "BasicScheduler",
+    "inputs": {
+      "denoise": 1,
+      "model": [
+        "103",
+        0,
+      ],
+      "scheduler": "simple",
+      "steps": 20,
+    },
+  },
+  "9": {
+    "_meta": {
+      "title": "BasicGuider",
+    },
+    "class_type": "BasicGuider",
+    "inputs": {
+      "conditioning": [
+        "105",
+        0,
+      ],
+      "model": [
+        "103",
+        0,
+      ],
+    },
+  },
+}
+`;

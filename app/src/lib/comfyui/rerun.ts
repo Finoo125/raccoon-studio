@@ -5,10 +5,12 @@ import type { VideoGenerationParams } from '@/types/video-workflow'
 
 /** Rebuilds a ComfyUI prompt graph from a stored job record so it can be re-queued. */
 export function buildRerunPrompt(rec: {
-  kind: 'image' | 'video'
+  kind: 'image' | 'video' | 'audio'
   workflowId: string
   generationParams: unknown
 }): { prompt: unknown; workflowName: string } {
+  // ponytail: a voice take's job keeps no sample/transcript; Generate Audio makes more takes instead.
+  if (rec.kind === 'audio') throw new Error('Make another take on Generate Audio')
   if (rec.kind === 'video') {
     const wf = videoWorkflows.find((w) => w.id === rec.workflowId)
     if (!wf) throw new Error('Unknown workflow')

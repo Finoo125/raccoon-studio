@@ -61,7 +61,7 @@ describe('pickEngine', () => {
   })
 
   it('a big card without Qwen Edit falls to the next engine in the row', () => {
-    expect(pickEngine('angle', ctx(31.8, without('Qwen-Image-2.1-viggle-turbo-v0.3-6step-int8_convrot.safetensors'))))
+    expect(pickEngine('angle', ctx(31.8, without('qwen_image_2.1_turbo_int8_convrot.safetensors'))))
       .toEqual({ engine: 'klein-edit' })
   })
 

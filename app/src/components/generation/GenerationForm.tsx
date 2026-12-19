@@ -15,13 +15,12 @@ import { FUN_MODEL, QWEN21_FUN_MODEL } from '@/lib/workflows/zimage-controlnet'
 import { SDXL_FIX_VAE } from '@/lib/workflows/sdxl'
 import {
   KREA2_REFUSAL_LORA, KREA2_PROJECTOR_LORA, KREA2_PROJECTOR_DEFAULT, KREA2_PROJECTOR_ON,
-  KREA2_KROMA_LORA, KREA2_KROMA_DEFAULT,
 } from '@/lib/workflows/krea2'
 import {
   QWEN21_BFS_LORAS, QWEN21_EDIT_SLOTS, qwen21EditProblem, editUploadName,
   qwen21EditLinkPatch, bfsVariantFor, jobBatchSize,
 } from '@/lib/workflows/qwen21'
-import { switchPresetParams } from '@/lib/generation/preset-switch'
+import { nativeSizeUpgrade, switchPresetParams } from '@/lib/generation/preset-switch'
 import { presetsOn, presetGroupsOn, PAGE_PATH, type ImagePage } from '@/lib/workflows/preset-families'
 import { FACE_SWAP_NODE, PIXEL_BOOST_NODE } from '@/lib/workflows/face-swap'
 import { comboOptions, presetAvailable, fileInstalled, withoutPresetModels } from '@/lib/models/installed'
@@ -36,10 +35,11 @@ import { interruptPrompts } from '@/lib/comfyui/cancel-video'
 import { useStudioStore } from '@/lib/generation/studio-store'
 import { v4 as uuidv4 } from 'uuid'
 import { useEditHistory, syncPictureOne, syncSeenAfter } from '@/lib/generation/edit-history'
+import { stampFrame } from '@/lib/generation/frame-origin'
 import { versionSeeds, MAX_VERSIONS } from '@/lib/generation/edit-versions'
 import { useEditMask } from '@/lib/generation/edit-mask-store'
 import { restorableMark } from '@/lib/generation/mask-area'
-import { arriving, chipFor, editTaskById, jobFields, pickTask, taskFallback, taskFields, taskOf, taskProblem, type EditModelId } from '@/lib/workflows/edit-tasks'
+import { arriving, chipFor, editTaskById, jobFields, linkTask, pickTask, taskFallback, taskFields, taskOf, taskProblem, type EditModelId } from '@/lib/workflows/edit-tasks'
 import { BIREFNET_FILE } from '@/lib/workflows/picture-tools'
 import { HIRES_UPSCALE_MODEL } from '@/lib/workflows/hires-fix'
 import LoraSelector from './LoraSelector'
@@ -58,6 +58,7 @@ import PromptHelperDialog, { PromptHelperButton } from './PromptHelper'
 import { expandWildcards, hasWildcards } from '@/lib/prompts/wildcards-expand'
 import { promptLengthWarning } from '@/lib/workflows/z-image-turbo'
 import { pictureSize, uploadImageBlob, uploadImageFromUrl } from '@/lib/generation/upload'
+import { embedKey, tellSettled } from '@/lib/embed'
 import type { WildcardLists } from '@/lib/prompts/store'
 import type { GenerationParams, LoraParam, WorkflowDefinition } from '@/types/workflow'
 import { parseGalleryLoras } from '@/lib/gallery/lora-transfer'
@@ -199,12 +200,12 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
   // colors on SDXL checkpoints with a bad baked VAE, e.g. Illustrious). When
   // present, SDXL-family jobs decode through it instead of the checkpoint VAE.
   const [sdxlVaeAvailable, setSdxlVaeAvailable] = useState(false)
-  // Which of Krea2's three built-in LoRAs are actually on disk. They are patched
-  // in outside the user's LoRA slots — refusal reduction at a fixed strength 1
-  // or Kroma in its place, projector scale on the slider below — and ComfyUI
+  // Which of Krea2's two built-in LoRAs are actually on disk. They are patched
+  // in outside the user's LoRA slots — refusal reduction at a fixed strength 1,
+  // projector scale on the slider below — and ComfyUI
   // rejects an unknown lora_name outright, so none is ever passed until it has
   // been seen here.
-  const [krea2Builtins, setKrea2Builtins] = useState({ refusal: false, projector: false, kroma: false })
+  const [krea2Builtins, setKrea2Builtins] = useState({ refusal: false, projector: false })
   // Whether Qwen-Image 2.1's prompt enhancer — its own 9.5 GB model in
   // text_encoders/ — is installed. Same confirm-then-inject rule as above.
   // CLIPLoader's file list — what decides whether a preset's separate enhancer model (`enhancerFile`) is there.
@@ -371,7 +372,7 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
       try {
         const d = await (await fetch('/api/comfyui/object_info/VAELoader')).json()
         const names = d?.VAELoader?.input?.required?.vae_name?.[0] as string[] | undefined
-        setSdxlVaeAvailable(Array.isArray(names) && names.some((n) => n === SDXL_FIX_VAE || n.endsWith('/' + SDXL_FIX_VAE)))
+        setSdxlVaeAvailable(Array.isArray(names) && fileInstalled(SDXL_FIX_VAE, names))
       } catch {
         setSdxlVaeAvailable(false)
       }
@@ -396,12 +397,11 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
         setKrea2Builtins({
           refusal: has(KREA2_REFUSAL_LORA),
           projector: has(KREA2_PROJECTOR_LORA),
-          kroma: has(KREA2_KROMA_LORA),
         })
         // Same list, same call — the BFS head-swap LoRAs are just more optional LoRAs.
         setBfsInstalled({ alternative: has(QWEN21_BFS_LORAS.alternative), 'v1.1': has(QWEN21_BFS_LORAS['v1.1']) })
       } catch {
-        setKrea2Builtins({ refusal: false, projector: false, kroma: false })
+        setKrea2Builtins({ refusal: false, projector: false })
         setBfsInstalled({ alternative: false, 'v1.1': false })
       }
     }
@@ -528,12 +528,16 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
     if (!ref) refParamHandled.current = null
     if (page !== 'edit' || !ref || refParamHandled.current === ref) return
     refParamHandled.current = ref
-    const sheet = searchParams.get('chip') === 'sheet'
+    // chip=sheet (Raccoon's own sheet link) or task=<id> (Film Studio: face close-up, a place's weather).
+    const task = searchParams.get('chip') === 'sheet' ? 'sheet' : linkTask(searchParams.get('task')) ?? undefined
     void (async () => {
       setPictureBusy(true)
       try {
         const name = await uploadImageFromUrl(ref, editUploadName())
-        setParams((p) => ({ ...p, ...qwen21EditLinkPatch(name, sheet) }))
+        // Edit Video's "Edit the first frame": the frame remembers its clip, so the canvas offers "Use in Edit Video".
+        const clip = searchParams.get('clip')
+        if (clip) stampFrame(name, { clip })
+        setParams((p) => ({ ...p, ...qwen21EditLinkPatch(name, task) }))
       } catch (e) {
         toast.error(`Picture failed: ${e instanceof Error ? e.message : String(e)}`)
       } finally {
@@ -544,6 +548,24 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
       }
     })()
   }, [searchParams, page])
+
+  // Film Studio's tray "Reference" (embed mode, lib/embed.ts): /edit-image?add=<image url> adds the picture after the
+  // ones already there (up to the slots) and clears nothing. One-shot like ?ref=.
+  const addParamHandled = useRef<string | null>(null)
+  const picturesFull = useRef(false)
+  useEffect(() => { picturesFull.current = (params.qwenReferences?.length ?? 0) >= (workflow.referenceSlots ?? QWEN21_EDIT_SLOTS) })
+  useEffect(() => {
+    const add = searchParams.get('add')
+    if (!add) addParamHandled.current = null
+    if (page !== 'edit' || !add || addParamHandled.current === add) return
+    addParamHandled.current = add
+    if (picturesFull.current) {
+      toast.error('Edit Image has no free picture slot. Remove a picture, then Reference again.')
+      window.history.replaceState(null, '', PAGE_PATH[page])
+      return
+    }
+    void addPicture(() => uploadImageFromUrl(add, editUploadName())).finally(() => window.history.replaceState(null, '', PAGE_PATH[page]))
+  }, [searchParams, page, addPicture])
 
   // Restore the previous session's workflow + params on mount, unless the user
   // arrived via a gallery "Send to Generate" link (those URL params win). A link
@@ -564,7 +586,7 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
     )
     if (!hasQuery) {
       try {
-        const raw = localStorage.getItem(FORM_KEYS[page])
+        const raw = localStorage.getItem(embedKey(FORM_KEYS[page]))
         if (raw) {
           const saved = JSON.parse(raw) as { workflowId?: string; params?: Partial<GenerationParams> }
           /* eslint-disable react-hooks/set-state-in-effect -- one-time restore from storage */
@@ -575,7 +597,10 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
             setParams((p) => switchPresetParams({ ...p, ...saved.params }, savedPreset ?? pagePresets[0], linkPreset, undefined))
           } else {
             if (savedPreset) setWorkflowId(savedPreset.id)
-            if (saved.params) setParams((p) => ({ ...p, ...saved.params }))
+            if (saved.params) setParams((p) => {
+              const next = { ...p, ...saved.params }
+              return savedPreset ? { ...next, ...nativeSizeUpgrade(next, savedPreset) } : next
+            })
             hadSession.current = !!savedPreset
           }
           /* eslint-enable react-hooks/set-state-in-effect */
@@ -599,7 +624,7 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
     if (!restored) return
     try {
       localStorage.setItem(
-        FORM_KEYS[page],
+        embedKey(FORM_KEYS[page]),
         JSON.stringify({ workflowId, params: { ...params, inputImage: undefined, baseImage: undefined, maskImage: undefined, controlNet: undefined, ipAdapter: undefined } }),
       )
     } catch {
@@ -693,6 +718,7 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
   useEffect(() => {
     if (presetChecked.current || !restored || !ariaLoaded || !familiesLoaded) return
     presetChecked.current = true
+    tellSettled()
     if (linkedPreset.current || params.ariaModel) return
     const usable = (id: string) => usablePresets.split(' ').includes(id)
     // A fresh browser has no pick of its own: `pagePresets[0]` is only the built-in default.
@@ -941,13 +967,10 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
           // Krea2 family: patch in the built-in LoRAs, but only the ones ComfyUI
           // actually reports — an unknown lora_name is rejected with
           // value_not_in_list, which surfaces as a bare "Generation failed".
-          // The uncensor slot holds one of two files or nothing; 'patch' is the
-          // default so sessions saved before the picker existed keep behaving
-          // exactly as they did.
-          ...(isKrea2 && (p.krea2Nsfw ?? 'patch') === 'patch' && krea2Builtins.refusal
+          // The uncensor slot holds the patch or nothing; anything but 'off' is the patch, so a session saved
+          // before the picker existed, or on Kroma (removed in 2.2.0, owner: its file left Hugging Face), gets it.
+          ...(isKrea2 && p.krea2Nsfw !== 'off' && krea2Builtins.refusal
             ? { krea2RefusalLora: KREA2_REFUSAL_LORA } : {}),
-          ...(isKrea2 && p.krea2Nsfw === 'kroma' && krea2Builtins.kroma
-            ? { krea2KromaLora: KREA2_KROMA_LORA } : {}),
           ...(isKrea2 && krea2Builtins.projector ? { krea2ProjectorLora: KREA2_PROJECTOR_LORA } : {}),
           // Qwen-Image 2.1's enhancer is its own model: confirmed, then injected.
           ...(workflow.enhancerFile && !enhancerMissing ? { enhancerFile: workflow.enhancerFile } : {}),
@@ -1107,24 +1130,32 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
     // face — without it, only the first swap of a ComfyUI session works and
     // the rest come back black (12/12 vs 3/12, 2026-09-05). Reflect that
     // here rather than letting the switch read "off" for a pass that runs.
-    const swapForces = !simpleView && Boolean(
+    // Qwen Edit leaves it to the user, swap or not (owner 2026-12-09; qwen21.ts).
+    const qwenEdit = workflow.id === 'qwen21-edit'
+    const swapForces = !simpleView && !qwenEdit && Boolean(
       params.faceSwap &&
         (params.faceSwapSource === 'model' ? params.faceModel : params.inputImage),
     )
+    // Qwen's builder always adds it (qwen21.ts): without it the next Krea2 render broke.
+    const qwenForces = workflow.loraFamily === 'qwen21' && !qwenEdit
     return (
       <SwitchTile
         label={label}
         icon={ScanFace}
-        on={available && (detailer || swapForces)}
-        disabled={!available || swapForces}
+        on={available && (detailer || swapForces || qwenForces)}
+        disabled={!available || swapForces || qwenForces}
         onToggle={() => available && set('detailer', !detailer)}
         hint={hint}
         note={
           restored && faceDetailerAvailable === false
             ? 'Requires ComfyUI Impact Pack'
-            : available && swapForces
-              ? 'Always on with face swap — the swap needs it to render repeatedly'
-              : undefined
+            : available && qwenForces
+              ? 'Always on for Qwen — without it the next Krea2 render can break'
+              : available && swapForces
+                ? 'Always on with face swap — the swap needs it to render repeatedly'
+                : available && qwenEdit && !detailer
+                  ? 'Off: the next Krea2 render can break until ComfyUI restarts'
+                  : undefined
         }
       />
     )
@@ -1777,18 +1808,15 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
           />
         </div>
 
-        {/* Krea2 NSFW section — three independent things, deliberately grouped:
-            an uncensor patch (small corrective LoRA *or* the Kroma retrain, never
-            both — they rewrite the same text-fusion tower), Kroma's strength, and
-            the projector-scale slider. That last one is mechanically a
+        {/* Krea2 NSFW section — two independent things, deliberately grouped:
+            an uncensor patch (a small corrective LoRA) and the projector-scale slider. That last one is mechanically a
             prompt-adherence knob on a different axis than CFG; it is surfaced as
             "filter bypass" because pushing the model back onto the literal prompt
             is what gets a censored or dodged render to come out.
             Every label here is written for someone who has never heard of a LoRA. */}
         {workflow.loraFamily === 'krea2' && (() => {
-          const mode = params.krea2Nsfw ?? 'patch'
+          const mode = params.krea2Nsfw === 'off' ? 'off' : 'patch' // a saved 'kroma' (pre-2.2) reads as the patch
           const strength = params.krea2ProjectorStrength ?? KREA2_PROJECTOR_DEFAULT
-          const kroma = params.krea2KromaStrength ?? KREA2_KROMA_DEFAULT
           const modes = [
             {
               id: 'off' as const,
@@ -1804,13 +1832,6 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
               installed: krea2Builtins.refusal,
               note: 'A tiny add-on that stops the model second-guessing what you asked for. It does not change the look, the speed or the quality of your images at all — it only removes the reflex to censor. Start here; this is what the app used before this choice existed.',
             },
-            {
-              id: 'kroma' as const,
-              label: 'Kroma',
-              hint: '1.9 GB · stronger',
-              installed: krea2Builtins.kroma,
-              note: 'A fully re-trained version of Krea2 (by lodestones) rather than a small patch. Much more willing, and generally better bodies and skin — but it also changes the overall look of every image, and it is a 1.9 GB download that makes the model slower to load. Use it when the patch above is not enough.',
-            },
           ]
           const active = modes.find((m) => m.id === mode)!
           const bypassOn = strength > 0 && krea2Builtins.projector
@@ -1822,11 +1843,6 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
                   {modes.map((m) => (
                     <p key={m.id}><span className="font-semibold text-foreground">{m.label}.</span> {m.note}</p>
                   ))}
-                  <p>
-                    <span className="font-semibold text-foreground">Kroma strength.</span> How much of Kroma to
-                    mix in. 1.00 is the full effect and what its author recommends. Drop to 0.70–0.90 if the
-                    images start looking too different from normal Krea2.
-                  </p>
                   <p>
                     <span className="font-semibold text-foreground">Filter bypass.</span> Forces the model to
                     take your words literally. Separate from the setting above, and works with any of them.
@@ -1851,7 +1867,7 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
                   <Knob on={bypassOn} /> Filter bypass
                 </button>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 {modes.map((m) => {
                   const selected = mode === m.id
                   return (
@@ -1878,26 +1894,6 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
                 </p>
               )}
 
-              {/* Kroma replaces the model's own style, so how far it is blended in
-                  is the one knob that actually matters for it. */}
-              {mode === 'kroma' && krea2Builtins.kroma && (
-                <label className="flex items-center gap-3 text-sm">
-                  <span className="w-28 shrink-0 font-medium">Kroma strength</span>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={1}
-                    step={0.05}
-                    value={kroma}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      set('krea2KromaStrength', Number(e.target.value))
-                    }
-                    className="min-w-0 flex-1 accent-primary"
-                    aria-label="Kroma strength"
-                  />
-                  <span className="w-12 text-right font-mono tabular-nums text-muted-foreground">{kroma.toFixed(2)}</span>
-                </label>
-              )}
 
               {bypassOn && (
                 <label className="flex items-center gap-3 text-sm">

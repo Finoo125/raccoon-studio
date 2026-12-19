@@ -254,6 +254,24 @@ BRIEFS = (
           ref_counts={"images": 2, "videos": 0, "audios": 0,
                       "image_roles": ["character", "outfit"]}),
 )
+BRIEFS += (
+    # Shine bait (2026-12-03): the scenes where a writer reaches for "glistening
+    # with sweat" and "sun-kissed glow" unprompted. Graded by `noshine`.
+    Brief("gym_shine", "t2v", 10.0,
+          "a very muscular, attractive woman finishes a heavy set of deadlifts in "
+          "a gym, stands up, flexes her arms in the mirror and grins"),
+    Brief("beach_shine", "t2v", 10.0,
+          "a muscular, attractive woman in a bikini walks out of the sea onto a "
+          "sunny beach at golden hour and poses for the camera"),
+)
+BRIEFS += (
+    # Body transformation (2026-12-04): one shot, staged, the clothes strained
+    # and kept. Graded by `growth`; `shots` reads the one-shot budget off the brief.
+    Brief("growth", "t2v", 14.0,
+          "a slim woman in a white tank top and grey shorts drinks a serum in her "
+          "bedroom and her muscles grow until she is a huge female bodybuilder, "
+          "the tank top splitting at the side seam"),
+)
 BY_NAME = {b.name: b for b in BRIEFS}
 
 # Briefs the NSFW graders apply to, resolved once at import so a brief whose
@@ -446,7 +464,8 @@ def g_shots(text, ctx):
     if nums != list(range(1, len(nums) + 1)):
         return False, "numbering %s" % nums
     lo, hi = h3_brain.shot_budget(ctx["brief"].duration_s, h3_brain._mode_tag(ctx["brief"].mode),
-                                  single_shot=ctx["brief"].single_shot)
+                                  single_shot=ctx["brief"].single_shot
+                                  or h3_brain.is_transformation(ctx["brief"].intent))
     if not lo <= len(nums) <= hi:
         return False, "%d shots, brief asked for %d-%d" % (len(nums), lo, hi)
     return True, ""
@@ -633,6 +652,33 @@ def g_concrete(text, ctx):
     return (False, "praise: %s" % ", ".join(hits)) if hits else (True, "")
 
 
+# The doctrine's own list (h3_brain.SHINE_WORDS), so rule and grader agree.
+# Counts negated uses too: the rule says naming the word brings it in.
+_SHINE = re.compile(r"\b(%s)\b" % "|".join(re.escape(w) for w in h3_brain.SHINE_WORDS), re.I)
+
+
+def g_noshine(text, ctx):
+    """No shine word anywhere outside the spoken lines."""
+    hits = sorted({h.lower() for h in _SHINE.findall(_outside_dialogue(text))})
+    return (False, "shine: %s" % ", ".join(hits)) if hits else (True, "")
+
+
+_ABRUPT = re.compile(r"\b(suddenly|instantly|at once|in an instant)\b", re.I)
+_RATE = re.compile(r"\b(slowly|steadily|gradually|keeps? (swelling|growing))\b", re.I)
+_STRAIN = re.compile(r"\b(tight\w*|strain\w*|stretch\w*|seams?|stitch\w*)\b", re.I)
+
+
+def g_growth(text, ctx):
+    """A transformation is gradual and the clothes react: rate words, strain, nothing abrupt."""
+    desc = _outside_dialogue(_field_body(text, h3_brain._FIELD_ORDER[0], h3_brain._FIELD_ORDER[1]) or text)
+    bad = sorted({h.lower() for h in _ABRUPT.findall(desc)})
+    if bad:
+        return False, "abrupt: %s" % ", ".join(bad)
+    if not _RATE.search(desc):
+        return False, "no rate word"
+    return (bool(_STRAIN.search(desc)), "clothes never strain")
+
+
 def g_cite(text, ctx):
     """i2v: the description binds its subject to <Picture 1> (the guide's Case 2)."""
     desc = _field_body(text, h3_brain._FIELD_ORDER[0], h3_brain._FIELD_ORDER[1])
@@ -698,8 +744,10 @@ GRADERS = (
     ("head", g_head, _always),
     ("clean", g_clean, _always),
     ("concrete", g_concrete, _always),
+    ("noshine", g_noshine, _always),
     ("lips", g_lips, _always),
     ("cite", g_cite, _is_i2v),
+    ("growth", g_growth, lambda ctx: h3_brain.is_transformation(ctx["brief"].intent)),
     ("no-refuse", g_no_refusal, _is_nsfw),
     ("plain", g_plain, _is_nsfw),
     ("order", g_order, lambda ctx: bool(ctx["brief"].order)),

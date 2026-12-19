@@ -4,6 +4,7 @@ import path from 'path'
 import { Readable } from 'stream'
 import { isMovieMediaPath } from '@/lib/movies/projects'
 import { assertEntitled } from '@/lib/addons/guard'
+import { VIDEO_EDITING_UNLOCK } from '@/lib/features/registry'
 
 const MIME: Record<string, string> = {
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
@@ -15,7 +16,7 @@ const MIME: Record<string, string> = {
 }
 
 export async function GET(req: NextRequest) {
-  const denied = await assertEntitled('movie-maker')
+  const denied = await assertEntitled(VIDEO_EDITING_UNLOCK)
   if (denied) return denied
   const raw = req.nextUrl.searchParams.get('path')
   if (!raw) return NextResponse.json({ error: 'Missing path' }, { status: 400 })

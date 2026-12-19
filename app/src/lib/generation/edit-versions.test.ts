@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoKeepJob, jobForOutput, latestGroup, pickOpen, stepLabel, tryMoreRequest, versionSeeds, versionsSettled } from './edit-versions'
+import { autoKeepJob, isVersionJob, jobForOutput, jobLine, latestGroup, pageJobs, pickOpen, stepLabel, tryMoreRequest, versionSeeds, versionsSettled } from './edit-versions'
 import { appendSteps, startHistory } from './edit-history'
 import type { GenerationJob, JobStatus } from '@/lib/comfyui/queue'
 
@@ -8,6 +8,35 @@ const job = (id: string, group: string, from: string, createdAt: number, status:
 const h = startHistory('a.png', 's1')
 
 describe('edit versions', () => {
+  // Review 2026-11-28 #1: the Queue panel ran Edit Image's label over Edit Video's jobs; a face swap's params are its
+  // faces, with no prompt at all, and the panel crashed on it for good (the queue history is saved).
+  it('the Queue names a picture edit by its task and shows a clip job as it was queued', () => {
+    const swap = { kind: 'video', prompt: 'Face swap — Mika', generationParams: { clip: {}, characters: [], editGroup: 'g', editFrom: 'c.mp4 [output]', editVideoTask: 'swap-face' } } as unknown as GenerationJob
+    expect(jobLine(swap)).toBe('Face swap — Mika')
+    const weather = { kind: 'video', prompt: 'Weather: night, heavy rain', generationParams: { prompt: 'night, heavy rain', editGroup: 'g', editVideoTask: 'weather' } } as unknown as GenerationJob
+    expect(jobLine(weather)).toBe('Weather: night, heavy rain')
+    const upscale = { kind: 'image', prompt: '', generationParams: { prompt: '', seed: 1, editGroup: 'g', editTask: 'upscale' } } as unknown as GenerationJob
+    expect(jobLine(upscale)).toBe('Upscale')
+    const plain = { kind: 'video', prompt: 'a cat runs', generationParams: { prompt: 'a cat runs' } } as unknown as GenerationJob
+    expect(jobLine(plain)).toBe('a cat runs')
+  })
+  // Review #4: Generate Video and Edit Video share the queue; each page's Generate / Cancel is about its own jobs.
+  it('each video page counts only its own jobs', () => {
+    const edit = { ...job('e1', 'g1', 'c.mp4 [output]', 1), kind: 'video' } as GenerationJob
+    const render = { ...job('r1', '', '', 2), kind: 'video' } as GenerationJob
+    const picture = job('p1', 'g2', 'a.png', 3)
+    expect(pageJobs([edit, render, picture], 'edit').map((j) => j.id)).toEqual(['e1'])
+    expect(pageJobs([edit, render, picture], 'video').map((j) => j.id)).toEqual(['r1'])
+  })
+  // Each canvas shows the progress and live preview of its own page's edits only.
+  it('a version job belongs to the page of its kind', () => {
+    const image = job('j1', 'g1', 'a.png', 1)
+    const video = { ...job('j2', 'g2', 'c.mp4 [output]', 2), kind: 'video' } as GenerationJob
+    const plain = { ...job('j3', '', 'a.png', 3) } as GenerationJob
+    expect([isVersionJob(image, 'image'), isVersionJob(image, 'video')]).toEqual([true, false])
+    expect([isVersionJob(video, 'image'), isVersionJob(video, 'video')]).toEqual([false, true])
+    expect(isVersionJob(plain, 'image')).toBe(false)
+  })
   it('seeds run base … base+n-1', () => expect(versionSeeds(41, 4)).toEqual([41, 42, 43, 44]))
   it('the newest group wins and lists versions oldest first', () => {
     const g = latestGroup([job('j4', 'g2', 'a.png', 4), job('j3', 'g2', 'a.png', 3), job('j2', 'g1', 'a.png', 2)])
@@ -60,3 +89,21 @@ describe('jobForOutput', () => {
   })
 })
 
+
+describe('versions of clips', () => {
+  let n = 0
+  const job = (over: Omit<Partial<GenerationJob>, 'generationParams'> & { generationParams: object }) =>
+    ({ id: `v${++n}`, status: 'done', createdAt: 0, outputImages: [], ...over, generationParams: { prompt: 'p', seed: 1, ...over.generationParams } }) as unknown as GenerationJob
+  it('a page sees only version groups of its own kind', () => {
+    const image = job({ kind: 'image', createdAt: 1, generationParams: { editGroup: 'a', editFrom: 'p.png' } })
+    const video = job({ kind: 'video', createdAt: 2, generationParams: { editGroup: 'b', editFrom: 'c.mp4 [output]' } })
+    expect(latestGroup([image, video])?.id).toBe('a')
+    expect(latestGroup([image, video], 'video')?.id).toBe('b')
+  })
+  it('one finished video version is kept by itself', () => {
+    const h = startHistory('c.mp4 [output]', 's0')
+    const v = job({ kind: 'video', status: 'done', outputVideos: ['/api/comfyui/view?filename=x.mp4&subfolder=video%2FMinimaxH3&type=output'],
+      outputImages: [], generationParams: { editGroup: 'b', editFrom: 'c.mp4 [output]' } })
+    expect(autoKeepJob(latestGroup([v], 'video'), h)).toBe(v)
+  })
+})

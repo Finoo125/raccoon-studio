@@ -33,6 +33,12 @@ describe('videoWriterRefusal', () => {
   ])('refuses the variant %s when locked', async (p) => {
     expect((await videoWriterRefusal(p, body({ video_mode: 't2v' }), only()))?.status).toBe(403)
   })
+  it("refuses the node's H3 messages and finalize when locked too (Film Studio's H3 prompts, 2026-12-10)", async () => {
+    for (const p of ['rvn/messages', 'rvn/finalize', 'rvn/./messages']) {
+      expect((await videoWriterRefusal(p, body({ video_mode: 'ref2v' }), only()))?.status).toBe(403)
+      expect(await videoWriterRefusal(p, body({ video_mode: 'ref2v' }), only('prompt-builder'))).toBeNull()
+    }
+  })
   it('still ignores a different normalised path', async () => {
     expect(await videoWriterRefusal('rvn/x/../options', body({}), only())).toBeNull()
   })

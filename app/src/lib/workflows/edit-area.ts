@@ -22,6 +22,21 @@ const isLink = (v: unknown): v is [string, number] => Array.isArray(v) && v.leng
  * FeatherMask: that one fades the crop's borders, not the mark's edge.
  * Mutates and returns `wf`, as the other render-wide passes do.
  */
+/**
+ * A mark's paste mask, shared by Edit Image and Edit Video: grown by `grow` px, then blurred by `soft` px
+ * (GrowMask → MaskToImage → ImageBlur → ImageToMask; never FeatherMask). Nodes `<prefix>:grow|mimg|blur|soft`.
+ */
+export function softMaskChain(wf: ComfyUIPrompt, mask: [string, number], grow: number, soft: number, prefix: string): [string, number] {
+  wf[`${prefix}:grow`] = { class_type: 'GrowMask', inputs: { mask, expand: grow, tapered_corners: true } }
+  wf[`${prefix}:mimg`] = { class_type: 'MaskToImage', inputs: { mask: [`${prefix}:grow`, 0] } }
+  // Clamped too: a Regenerate of a job saved before the menu stopped at 30 px would otherwise fail validation.
+  if (soft > 0) {
+    wf[`${prefix}:blur`] = { class_type: 'ImageBlur', inputs: { image: [`${prefix}:mimg`, 0], blur_radius: Math.min(soft, 31), sigma: Math.min(soft / 2, 10) } }
+  }
+  wf[`${prefix}:soft`] = { class_type: 'ImageToMask', inputs: { image: [`${prefix}:${soft > 0 ? 'blur' : 'mimg'}`, 0], channel: 'red' } }
+  return [`${prefix}:soft`, 0]
+}
+
 export function applyEditArea(wf: ComfyUIPrompt, params: GenerationParams): ComfyUIPrompt {
   const picture1 = params.qwenReferences?.[0]
   const box = params.editBox
@@ -42,11 +57,7 @@ export function applyEditArea(wf: ComfyUIPrompt, params: GenerationParams): Comf
   wf['ea:crop'] = { class_type: 'ImageCropV2', inputs: { image: [loader, 0], crop_region: at } }
   wf['ea:mask'] = { class_type: 'LoadImageMask', inputs: { image: params.editMask, channel: 'red' } }
   wf['ea:mcrop'] = { class_type: 'CropMask', inputs: { mask: ['ea:mask', 0], ...at } }
-  wf['ea:grow'] = { class_type: 'GrowMask', inputs: { mask: ['ea:mcrop', 0], expand: grow, tapered_corners: true } }
-  wf['ea:mimg'] = { class_type: 'MaskToImage', inputs: { mask: ['ea:grow', 0] } }
-  // Clamped too: a Regenerate of a job saved before the menu stopped at 30 px would otherwise fail validation.
-  if (soft > 0) wf['ea:blur'] = { class_type: 'ImageBlur', inputs: { image: ['ea:mimg', 0], blur_radius: Math.min(soft, 31), sigma: Math.min(soft / 2, 10) } }
-  wf['ea:soft'] = { class_type: 'ImageToMask', inputs: { image: [soft > 0 ? 'ea:blur' : 'ea:mimg', 0], channel: 'red' } }
+  const softMask = softMaskChain(wf, ['ea:mcrop', 0], grow, soft, 'ea')
   for (const save of saves) {
     wf[`ea:scale:${save}`] = {
       class_type: 'ImageScale',
@@ -54,7 +65,7 @@ export function applyEditArea(wf: ComfyUIPrompt, params: GenerationParams): Comf
     }
     wf[`ea:comp:${save}`] = {
       class_type: 'ImageCompositeMasked',
-      inputs: { destination: [loader, 0], source: [`ea:scale:${save}`, 0], x: box.x, y: box.y, resize_source: false, mask: ['ea:soft', 0] },
+      inputs: { destination: [loader, 0], source: [`ea:scale:${save}`, 0], x: box.x, y: box.y, resize_source: false, mask: softMask },
     }
     wf[save].inputs.images = [`ea:comp:${save}`, 0]
   }

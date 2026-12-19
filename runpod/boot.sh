@@ -275,14 +275,14 @@ install_all() {
   # through the installer's own step rather than a second copy of those URLs.
   CN_FLAG=--skip-controlnet
   group_wanted controlnet && CN_FLAG=--with-controlnet
-  RS_FROM_ENGINE=1 bash install-linux.sh --gpu=nvidia "$CN_FLAG" || return 1
+  # RACCOON_SKIP_BUILD: the pod makes its own build below, with RACCOON_KIOSK on.
+  RS_FROM_ENGINE=1 RACCOON_SKIP_BUILD=1 bash install-linux.sh --gpu=nvidia "$CN_FLAG" || return 1
   say "install-linux.sh done at +$(( $(date +%s) - T0 ))s"
 
   download_groups
   say "model groups done at +$(( $(date +%s) - T0 ))s"
 
-  # The installer never builds — desktop installs run `next dev`. A rented GPU
-  # over a WAN deserves the production build, so do it here, onto the volume.
+  # The installer's own build is skipped above, so do it here, onto the volume.
   # Best-effort: the entrypoint falls back to dev mode if it fails.
   #
   # ponytail: unconditionally, every boot. Measured at 25 s of a 90 s restart on

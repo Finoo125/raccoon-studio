@@ -26,6 +26,17 @@ afterEach(() => {
   delete process.env.RACCOON_SIDECAR_DIR
 })
 
+describe('a Gallery without an images folder (part 6)', () => {
+  it('videos are listed when output/images is missing', async () => {
+    fs.rmSync(path.join(tmp, 'out', 'images'), { recursive: true, force: true })
+    const clipDir = path.join(tmp, 'out', 'video', 'VideoEditing', '2026-06-12')
+    fs.mkdirSync(clipDir, { recursive: true })
+    fs.writeFileSync(path.join(clipDir, 'Trip.mp4'), 'x')
+    const { getGalleryRaw } = await scanner()
+    expect(getGalleryRaw(true).images.map((i) => i.filename)).toEqual(['Trip.mp4'])
+  })
+})
+
 describe('getGalleryRaw freshness', () => {
   it('reuses a settled scan, and rescans as soon as a file lands', async () => {
     const { getGalleryRaw } = await scanner()

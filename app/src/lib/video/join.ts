@@ -149,3 +149,20 @@ export function deriveChain(jobs: { path: string; continueFrom?: string }[]): st
   }
   return chain
 }
+
+/**
+ * The Continue chain that ends at `path` (Open in Video Editing): its parents from the queue's jobs, oldest first, one
+ * clip when no job continues anything. Each continuation already starts where its parent ends (its frozen frames are
+ * cut away before it is saved), so the clips go end to end.
+ */
+export function chainEndingAt(path: string, jobs: { path: string; continueFrom?: string }[]): string[] {
+  const norm = (p: string) => p.replace(/\\/g, '/')
+  const parent = new Map(jobs.map((j) => [norm(j.path), j.continueFrom ? norm(j.continueFrom) : undefined]))
+  const chain = [norm(path)]
+  let at = parent.get(chain[0])
+  while (at && !chain.includes(at)) {
+    chain.unshift(at)
+    at = parent.get(at)
+  }
+  return chain
+}

@@ -25,6 +25,14 @@ export function editHref(imageUrl: string, chip?: 'sheet'): string {
 }
 
 /**
+ * Edit Video's "Edit the first frame" (spec 2026-11-30 part 3): Edit Image on the clip's frame, naming the clip so
+ * Edit Image can stamp the frame it uploads (lib/generation/frame-origin.ts) and offer "Use in Edit Video".
+ */
+export function frameEditHref(imageUrl: string, clip: string): string {
+  return `${PAGE_PATH.edit}?${new URLSearchParams({ ref: imageUrl, clip })}`
+}
+
+/**
  * Where a link opened on the wrong picture page belongs, or null: an old
  * `/generate?workflow=qwen21-edit&ref=…` (bookmarks, links sent before the Edit
  * page existed) goes to Edit Image with its query intact, and the reverse.

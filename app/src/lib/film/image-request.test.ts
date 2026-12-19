@@ -211,6 +211,9 @@ describe('filmImagePlan', () => {
     expect(refusal({ task: 'new', prompt: 'x', seed: 1, references: [{ file: 'film/a.png', role: 'pet' }] })).toBe('Invalid references')
     expect(refusal({ task: 'expand', source: 'film/a.png', seed: 1 })).toBe('Missing expand or aspect')
     expect(refusal({ task: 'angle', source: 'film/a.png', seed: 1, mask: 'film/m.png' })).toBe('mask is for inpaint only')
+    // A shape or speed the task never reads is a caller's mistake too, not something to ignore.
+    expect(refusal({ task: 'change', prompt: 'x', source: 'film/a.png', seed: 1, shape: 'place' })).toBe('shape is for new only')
+    expect(refusal({ task: 'angle', source: 'film/a.png', seed: 1, speed: 'fast' })).toBe('speed is for new, empty-place only')
     expect(refusal({ task: 'new', prompt: 'x', seed: 1, shape: 'round' })).toBe('Invalid shape')
     expect(refusal({ task: 'new', prompt: 'x', seed: 1, references: [{ file: 'film/a.png', role: 'face', name: '' }] })).toBe('Invalid references')
   })
@@ -304,10 +307,56 @@ describe('filmImagePlan: Advanced fields (Picture Studio Pro)', () => {
     expect([p.params.cfg, p.params.sampler, p.params.scheduler]).toEqual([undefined, undefined, undefined])
   })
 
+  it('grain: false leaves the film grain out, on a picture a model draws', () => {
+    const change = { task: 'change', source: 'film/a.png', prompt: 'x', seed: 1 }
+    expect(refusal({ ...change, grain: false })).toBeNull()
+    expect(refusal({ task: 'new', prompt: 'x', seed: 1, grain: false })).toBeNull()
+    expect(refusal({ ...change, grain: true })).toBe('Invalid grain')
+    expect(refusal({ task: 'upscale', source: 'film/a.png', seed: 1, grain: false })).toMatch(/^grain is for /)
+  })
+  it('detailer: false turns the face detailer off on a change only', () => {
+    const CHANGE = { task: 'change', prompt: 'x', seed: 1, source: 'film/a.png' }
+    expect(refusal({ ...CHANGE, detailer: false })).toBeNull()
+    expect(refusal({ ...NEW, detailer: false })).toBe('detailer is for change only')
+    expect(refusal({ ...CHANGE, detailer: true })).toBe('Invalid detailer')
+    expect(plan({ ...CHANGE, detailer: false }).params.detailer).toBe(false)
+    expect('detailer' in plan(CHANGE).params).toBe(false)
+  })
+
   it('LoRAs must fit the engine', () => {
     expect(plan({ ...NEW, loras: [{ name: 'a.safetensors', strength: 0.8 }] }, LORAS).params.loras).toEqual([{ name: 'a.safetensors', strength: 0.8 }])
     expect(plan({ ...NEW, loras: [{ name: 'a.safetensors' }] }, LORAS).params.loras).toEqual([{ name: 'a.safetensors', strength: 1 }])
     expect(refusal({ ...NEW, loras: [{ name: 'b.safetensors' }] }, LORAS)).toMatch(/does not fit qwen21/)
     expect(refusal({ ...NEW, loras: [{ name: 'gone.safetensors' }] }, LORAS)).toMatch(/does not fit/)
+  })
+})
+
+describe('filmImagePlan: the Krea polish', () => {
+  const POLISHED = { ...ALL, vae: [...ALL.vae, 'qwen_image_vae.safetensors'], textEncoder: [...ALL.textEncoder, 'qwen3vl_4b_fp8_scaled.safetensors'] }
+  const change = { task: 'change', prompt: 'Change only the pose', source: OUT, seed: 1 }
+  it('takes polish: { words } on sampled tasks only', () => {
+    expect(refusal({ ...change, polish: { words: 'a photo' } }, { vramGb: 31.8, installed: POLISHED })).toBeNull()
+    for (const bad of [{ words: '' }, { words: '   ' }, { words: 'x', more: 1 }, 'x', { words: 'x'.repeat(20_001) }]) {
+      expect(refusal({ ...change, polish: bad }, { vramGb: 31.8, installed: POLISHED })).not.toBeNull()
+    }
+    expect(refusal({ task: 'upscale', source: OUT, seed: 1, polish: { words: 'a photo' } })).not.toBeNull()
+  })
+  it('polishes a Qwen picture, with the words trimmed', () => {
+    expect(plan({ ...change, polish: { words: ' a photo ' } }, { vramGb: 31.8, installed: POLISHED }).polish).toBe('a photo')
+  })
+  it('leaves a small card engine alone', () => {
+    const r = plan({ ...change, polish: { words: 'a photo' } }, { vramGb: 12, installed: POLISHED })
+    expect(r.engine).not.toMatch(/^qwen21/)
+    expect(r.polish).toBeUndefined()
+  })
+  it('turns HiRes off: the polish is the finishing pass (review I3)', () => {
+    const r = plan({ task: 'new', prompt: 'a lagoon', seed: 1, aspect: 16 / 9, polish: { words: 'a lagoon' } }, { vramGb: 31.8, installed: POLISHED })
+    expect(r.engine).toBe('qwen21')
+    expect(r.params.upscale).toBe(false)
+    expect(plan({ task: 'new', prompt: 'a lagoon', seed: 1, aspect: 16 / 9 }, { vramGb: 31.8, installed: POLISHED }).params.upscale).not.toBe(false)
+  })
+  it('names what the polish is missing', () => {
+    const r = filmImagePlan({ ...change, polish: { words: 'a photo' } }, { vramGb: 31.8, installed: { ...POLISHED, upscale: [] } })
+    expect(r).toMatchObject({ missing: ['4x-UltraSharp.pth'] })
   })
 })

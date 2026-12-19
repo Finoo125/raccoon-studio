@@ -6,7 +6,7 @@ const MAX_HISTORY = 200
 export interface JobRecord {
   id: string
   promptId: string
-  kind: 'image' | 'video'
+  kind: 'image' | 'video' | 'audio'
   workflowId: string
   workflowName: string
   prompt: string

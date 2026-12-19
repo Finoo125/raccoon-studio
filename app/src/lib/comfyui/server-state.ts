@@ -3,6 +3,7 @@ import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'child_pr
 import os from 'os'
 import path from 'path'
 import fs from 'fs'
+import { StringDecoder } from 'string_decoder'
 import { log, type LogLevel } from '@/lib/logging/logger'
 import { getSettings } from '@/lib/settings/settings'
 
@@ -453,8 +454,44 @@ export function buildStartCommand(
 }
 
 /**
- * Launch ComfyUI from its start script, streaming output into the boot log and
- * tracking the PID. Callers attach their own `exit`/`error` handling.
+ * Where a ComfyUI started by the app writes its output; emptied at every start.
+ *
+ * A file and never a pipe into the app: ComfyUI outlives the app (a closed window, a crash, a restart), and a process
+ * whose stdout pipe is dead fails every render at once with "[Errno 22] Invalid argument" until it is restarted.
+ */
+const OUTPUT_FILE = `${PID_FILE.replace(/\.pid$/, '')}.log`
+
+/** Hand every new line of a growing file to `onLine`. Returns the stop, which reads what is left first. */
+export function followFile(file: string, onLine: (line: string) => void, everyMs = 300): () => void {
+  const decoder = new StringDecoder('utf8')
+  const buf = Buffer.alloc(64 * 1024)
+  let pos = 0
+  let rest = ''
+  const read = () => {
+    let fd: number
+    try { fd = fs.openSync(file, 'r') } catch { return }
+    try {
+      for (let n = fs.readSync(fd, buf, 0, buf.length, pos); n > 0; n = fs.readSync(fd, buf, 0, buf.length, pos)) {
+        pos += n
+        const lines = (rest + decoder.write(buf.subarray(0, n))).split('\n')
+        rest = lines.pop() ?? ''
+        lines.filter(Boolean).forEach(onLine)
+      }
+    } catch { /* the next tick tries again */ } finally { fs.closeSync(fd) }
+  }
+  const timer = setInterval(read, everyMs)
+  timer.unref()
+  return () => {
+    clearInterval(timer)
+    read()
+    if (rest) onLine(rest)
+    rest = ''
+  }
+}
+
+/**
+ * Launch ComfyUI from its start script, its output in `OUTPUT_FILE` and from there in the boot log, and
+ * track the PID. Callers attach their own `exit`/`error` handling.
  *
  * `detached` is POSIX-only, deliberately. On Linux it puts the child in its own
  * process group so stopTrackedProcess can signal the whole tree. On Windows the
@@ -464,10 +501,10 @@ export function buildStartCommand(
  * exit that reads as "the start script did nothing". Windows kills the tree via
  * `taskkill /T` instead, so detaching buys it nothing anyway.
  */
-export function comfyUISpawnOptions(platform: NodeJS.Platform = process.platform): SpawnOptions {
+export function comfyUISpawnOptions(platform: NodeJS.Platform = process.platform, output: number | 'ignore' = 'ignore'): SpawnOptions {
   return {
     detached: platform !== 'win32',
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', output, output],
     // No shell anywhere: buildStartCommand now names the interpreter, so a
     // shell would only add a layer that mangles paths containing spaces.
     shell: false,
@@ -477,10 +514,16 @@ export function comfyUISpawnOptions(platform: NodeJS.Platform = process.platform
 
 export function spawnComfyUI(scriptPath: string): ChildProcess {
   const { cmd, args } = buildStartCommand(scriptPath)
-  const child = spawn(cmd, args, comfyUISpawnOptions())
-  const pipe = (chunk: Buffer) => String(chunk).split('\n').filter(Boolean).forEach(appendLog)
-  child.stdout?.on('data', pipe)
-  child.stderr?.on('data', pipe)
+  let output: number | 'ignore' = 'ignore'
+  try { output = fs.openSync(OUTPUT_FILE, 'w') } catch (err) { appendLog(`[raccoon-studio] No ComfyUI log: ${String(err)}`) }
+  const child = spawn(cmd, args, comfyUISpawnOptions(process.platform, output))
+  if (output !== 'ignore') {
+    fs.closeSync(output) // the child holds its own copy
+    const stop = followFile(OUTPUT_FILE, appendLog)
+    // Before the callers' own exit handlers, so ComfyUI's last lines come ahead of "exited with code".
+    child.once('exit', stop)
+    child.once('error', stop)
+  }
   child.unref()
   if (child.pid) writePid(child.pid)
   return child

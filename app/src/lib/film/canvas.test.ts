@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import zlib from 'zlib'
-import { greyPng } from './canvas'
+import { greyPng, putCanvas } from './canvas'
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('greyPng', () => {
   it('is a PNG of that size, every pixel mid grey', () => {
@@ -19,5 +21,25 @@ describe('greyPng', () => {
       const len = png.readUInt32BE(at)
       expect(png.readUInt32BE(at + 8 + len)).toBe(zlib.crc32(png.subarray(at + 4, at + 8 + len)))
     }
+  })
+
+  it('needs no zlib.crc32 (Node 20.9–20.14 and 22.0–22.1 lack it, and the installer accepts them)', () => {
+    const z = zlib as { crc32?: unknown }
+    const had = z.crc32
+    z.crc32 = undefined
+    try {
+      expect(greyPng(5, 3).equals(Buffer.from(greyPng(5, 3)))).toBe(true)
+    } finally {
+      z.crc32 = had
+    }
+  })
+})
+
+describe('putCanvas', () => {
+  it('gives up on a ComfyUI that never answers', async () => {
+    const fetcher = vi.fn(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fetcher)
+    await putCanvas('http://c', { file: 'film/canvas-16x9.png', width: 16, height: 9 })
+    expect((fetcher.mock.calls[0] as unknown[])[1]).toMatchObject({ signal: expect.any(AbortSignal) })
   })
 })

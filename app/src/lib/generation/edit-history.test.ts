@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   appendSteps, currentStep, parentStep, startHistory, stepBy, syncPictureOne, syncSeenAfter, useEditHistory,
+  EMPTY_HISTORY, useEditVideoHistory, EDIT_VIDEO_HISTORY_KEY,
 } from './edit-history'
 
 describe('edit history', () => {
@@ -134,3 +135,44 @@ describe('useEditHistory.continueWith', () => {
   })
 })
 
+
+describe('the Edit Video History', () => {
+  it('the two pages keep separate histories', () => {
+    useEditHistory.setState({ history: EMPTY_HISTORY })
+    useEditVideoHistory.getState().start('c.mp4 [output]')
+    expect(useEditHistory.getState().history.steps).toEqual([])
+  })
+  it('a cut step remembers where it starts in its parent', () => {
+    const s = useEditVideoHistory.getState(); s.start('c.mp4 [output]')
+    s.continueWith('cut.mp4 [output]', 'Cut', 'c.mp4 [output]', undefined, 3.5)
+    expect(currentStep(useEditVideoHistory.getState().history)).toMatchObject({ file: 'cut.mp4 [output]', startInParent: 3.5 })
+  })
+})
+
+describe('Edit with AI: the Video Editing handle (part 5)', () => {
+  const handle = { projectId: 'p1', clipId: 'c1' }
+  it('a History started with a handle keeps it past the step cap and a reload', () => {
+    const saved = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v) })
+    const s = useEditVideoHistory.getState()
+    s.start('cut.mp4 [output]', handle)
+    for (let i = 0; i < 60; i++) {
+      s.continueWith(`e${i}.mp4 [output]`, 'Edit', undefined)
+    }
+    const h = useEditVideoHistory.getState().history
+    expect(h.steps).toHaveLength(50)
+    expect(h.videoEditing).toEqual(handle)
+    expect(JSON.parse(localStorage.getItem(EDIT_VIDEO_HISTORY_KEY)!).videoEditing).toEqual(handle)
+    vi.unstubAllGlobals()
+  })
+  it('a History started without one, or set to none, has none', () => {
+    const s = useEditVideoHistory.getState()
+    s.start('cut.mp4 [output]', handle)
+    s.start('other.mp4 [output]')
+    expect(useEditVideoHistory.getState().history.videoEditing).toBeUndefined()
+    s.setVideoEditing(handle)
+    expect(useEditVideoHistory.getState().history.videoEditing).toEqual(handle)
+    s.setVideoEditing(undefined)
+    expect(useEditVideoHistory.getState().history.videoEditing).toBeUndefined()
+  })
+})

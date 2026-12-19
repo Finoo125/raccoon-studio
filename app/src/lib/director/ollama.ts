@@ -13,7 +13,7 @@ const OLLAMA_BASE_URL = () => getSettings().ollamaBaseUrl
 function styleHint(imageModel: DirectorImageModel): string {
   return imageModel === 'anima'
     ? 'The opening-image prompt must describe a stylised ANIME / illustrated frame (cel shading, expressive linework, vibrant anime aesthetic).'
-    : 'The opening-image prompt must describe a PHOTOREAL cinematic frame (natural light, real textures, filmic depth of field).'
+    : 'The opening-image prompt must describe a PHOTOREAL cinematic frame (soft, even, diffused natural light - never hard sun or overhead spotlights - matte natural skin with no makeup, real textures, filmic depth of field). Never describe skin as shiny, glowing or oiled.'
 }
 
 export function buildStoryboardMessages(
@@ -151,10 +151,14 @@ export async function chatText(
   messages: ChatMessage[],
   timeoutMs: number = STORYBOARD_TIMEOUT_MS(),
   /** `think: false` keeps a thinking model from thinking first; leave it out for models without the switch. */
-  opts: { think?: boolean } = {},
+  opts: { think?: boolean; numPredict?: number; signal?: AbortSignal } = {},
 ): Promise<string> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  // Stop closes the request: Ollama then stops generating (and frees the GPU) instead of finishing the answer.
+  const stop = () => controller.abort()
+  if (opts.signal?.aborted) stop()
+  opts.signal?.addEventListener('abort', stop, { once: true })
   let res: Response
   try {
     res = await fetch(`${OLLAMA_BASE_URL()}/api/chat`, {
@@ -166,11 +170,12 @@ export async function chatText(
         stream: false,
         keep_alive: 0,
         ...(opts.think === undefined ? {} : { think: opts.think }),
-        options: { num_ctx: OLLAMA_NUM_CTX() },
+        options: { num_ctx: OLLAMA_NUM_CTX(), ...(opts.numPredict ? { num_predict: opts.numPredict } : {}) },
       }),
       signal: controller.signal,
     })
   } catch (err) {
+    if (opts.signal?.aborted) throw new DOMException('The write was stopped', 'AbortError')
     if (controller.signal.aborted) {
       throw new Error(
         `Ollama did not respond within ${Math.round(timeoutMs / 1000)}s — "${model}" may be too slow. Try a faster instruct model.`,
@@ -179,6 +184,7 @@ export async function chatText(
     throw err
   } finally {
     clearTimeout(timer)
+    opts.signal?.removeEventListener('abort', stop)
   }
   if (!res.ok) throw new Error(`Ollama /api/chat failed (${res.status})`)
   const data = (await res.json()) as { message?: { content?: string } }

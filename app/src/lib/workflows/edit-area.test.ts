@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { applyEditArea, EDIT_SOFT_CHOICES } from './edit-area'
 import { workflows } from './index'
 import type { ComfyUIPrompt } from '@/types/comfyui'
@@ -101,10 +101,12 @@ describe('applyEditExpand', () => {
   // Review Focus 5: no border stamped, or a task that is not Expand / New shape, leaves the graph as it was.
   it('leaves the graph alone without a border or for another task', () => {
     const w = workflows.find((x) => x.id === 'qwen21-edit')!
-    // detailer off: its seed is drawn per build, so two identical builds would differ there anyway
-    const p = { ...w.defaultParams, ...expand, prompt: 'x', detailer: false } as GenerationParams
+    // Qwen Edit runs the detailer by default, whose seed is drawn per build: pin Math.random so two builds compare.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const p = { ...w.defaultParams, ...expand, prompt: 'x' } as GenerationParams
     const plain = w.buildPrompt({ ...p, editTask: undefined, editPad: undefined })
     expect(w.buildPrompt({ ...p, editTask: undefined })).toStrictEqual(plain) // a stamped border, but no Expand task
+    vi.restoreAllMocks()
     expect(Object.values(w.buildPrompt({ ...p, editPad: undefined })).some((n) => n.class_type === 'ImagePadForOutpaint')).toBe(false)
     expect(Object.values(w.buildPrompt({ ...p, editTask: 'relight' })).some((n) => n.class_type === 'ImagePadForOutpaint')).toBe(false)
   })

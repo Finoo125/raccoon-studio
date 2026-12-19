@@ -14,6 +14,7 @@ if (-not $env:HEALTH_URL) { $env:HEALTH_URL = 'http://localhost:3000' }
 # human has touched the window.
 $script:SageSyncing  = $false
 $script:SageInstalled = $false
+$script:SageDefaulted = $false
 
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -335,6 +336,11 @@ function Refresh-State {
     $script:SageSyncing = $true
     $ctl.ChkSage.IsChecked = ($state -eq 'installed')
     $script:SageSyncing = $false
+  } elseif (-not $script:SageDefaulted) {
+    # First look at a PC without an install: ticked where the card can use it. Once only,
+    # so a refresh never ticks the box again after the user cleared it.
+    $script:SageDefaulted = $true
+    $ctl.ChkSage.IsChecked = ((& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Engine sage-default).Trim() -eq 'yes')
   }
   Start-UpdateCheck
 }
