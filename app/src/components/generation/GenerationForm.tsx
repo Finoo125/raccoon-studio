@@ -31,6 +31,7 @@ import { negativePromptApplies } from '@/lib/workflows/expert-sampler'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import { useQueueStore } from '@/lib/comfyui/queue'
 import { submitPrompt } from '@/lib/comfyui/submit'
+import { useEngineReady } from '@/lib/comfyui/engine-ready'
 import { interruptPrompts } from '@/lib/comfyui/cancel-video'
 import { useStudioStore } from '@/lib/generation/studio-store'
 import { v4 as uuidv4 } from 'uuid'
@@ -299,6 +300,27 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
   // *diffusion models* (UNETLoader). The LoraLoader list is kept for the legacy
   // 'lora' kind.
   useEffect(() => {
+    const loadBaseFamilies = async () => {
+      const one = async (folder: 'checkpoints' | 'diffusion_models') => {
+        try {
+          const d = (await (await fetch(`/api/models/lora-arch?folder=${folder}`)).json()) as {
+            families?: Record<string, LoraFamily | null>
+          }
+          return d.families ?? {}
+        } catch {
+          return {}
+        }
+      }
+      const [checkpoints, diffusionModels] = await Promise.all([one('checkpoints'), one('diffusion_models')])
+      setBaseFamilies({ checkpoints, diffusion_models: diffusionModels })
+      setFamiliesLoaded(true)
+    }
+    void loadBaseFamilies()
+  }, [])
+  // Asked once ComfyUI answers, not at mount: while it still boots, everything would read as not installed until a reload.
+  const engineReady = useEngineReady()
+  useEffect(() => {
+    if (!engineReady) return
     // Resolves true only when ComfyUI actually answered, so `ariaLoaded` below
     // never treats an offline install as "no Aria models". A booting engine
     // answers through the proxy as 502 `{error}`, which comboOptions would read
@@ -333,22 +355,6 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
       // which model presets are offered below.
       setInstalledBaseModels([...(ckpt ?? []), ...(unet ?? [])])
     })
-    const loadBaseFamilies = async () => {
-      const one = async (folder: 'checkpoints' | 'diffusion_models') => {
-        try {
-          const d = (await (await fetch(`/api/models/lora-arch?folder=${folder}`)).json()) as {
-            families?: Record<string, LoraFamily | null>
-          }
-          return d.families ?? {}
-        } catch {
-          return {}
-        }
-      }
-      const [checkpoints, diffusionModels] = await Promise.all([one('checkpoints'), one('diffusion_models')])
-      setBaseFamilies({ checkpoints, diffusion_models: diffusionModels })
-      setFamiliesLoaded(true)
-    }
-    void loadBaseFamilies()
     void checkDetailer()
     const checkFaceSwap = async () => {
       // Probed independently: ReActor failing and RaccoonSwapNodes failing are
@@ -425,7 +431,7 @@ export default function GenerationForm({ page = 'image' }: { page?: ImagePage } 
       }
     }
     void checkReference()
-  }, [])
+  }, [engineReady])
 
   // Sampler/scheduler lists, fetched when the Expert panel is actually opened
   // rather than at mount. ComfyUI is routinely still starting when this page

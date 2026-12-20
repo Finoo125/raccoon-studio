@@ -80,7 +80,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
       log('debug', category, `GET ${pathStr} given up by the client`)
       return new NextResponse(null, { status: 499 })
     }
-    log('error', category, `GET ${pathStr} failed: ${String(e)}`)
+    // Status polls repeat every few seconds while ComfyUI boots: at debug, like their answers.
+    log(category === 'status' ? 'debug' : 'error', category, `GET ${pathStr} failed: ${String(e)}`)
     return NextResponse.json({ error: 'ComfyUI unreachable', detail: String(e) }, { status: 502 })
   }
 }

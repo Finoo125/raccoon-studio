@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Loader2, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
+import { useEngineReady } from '@/lib/comfyui/engine-ready'
 import { useQueueStore, isSeedHunt, type GenerationJob } from '@/lib/comfyui/queue'
 import { useStudioStore } from '@/lib/generation/studio-store'
 import { cancelVideoJobs } from '@/lib/comfyui/cancel-video'
@@ -69,8 +70,9 @@ export default function SeedHuntGrid({ jobs }: { jobs: GenerationJob[] }) {
   // is also rendered by Movie Maker, which sits OUTSIDE VideoFormProvider, so
   // it cannot borrow the form's `turboReady` — calling useVideoForm() here
   // would throw there.
+  const engineReady = useEngineReady()
   useEffect(() => {
-    if (!isH3) return
+    if (!isH3 || !engineReady) return
     let alive = true
     fetch('/api/comfyui/object_info/LoraLoader')
       .then((r) => r.json())
@@ -82,7 +84,7 @@ export default function SeedHuntGrid({ jobs }: { jobs: GenerationJob[] }) {
     return () => {
       alive = false
     }
-  }, [isH3])
+  }, [isH3, engineReady])
 
   const select = (job: GenerationJob) => {
     setPicked(job.id)

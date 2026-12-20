@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { X } from 'lucide-react'
+import { useEngineReady } from '@/lib/comfyui/engine-ready'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import { loraIsMissing, visibleForFamily, type LoraFamily } from '@/lib/models/lora-family'
@@ -33,7 +34,9 @@ export default function LoraSelector({ label, value, strength, onChange, onRemov
   // `lorasLoaded` separates "ComfyUI said there are none" from "ComfyUI has not
   // answered", which the stale-selection guard below cannot infer from an empty
   // list — an install with zero LoRAs reports exactly that.
+  const engineReady = useEngineReady()
   useEffect(() => {
+    if (!engineReady) return
     fetch('/api/comfyui/object_info/LoraLoader')
       .then((r) => r.json())
       .then((d) => {
@@ -50,7 +53,7 @@ export default function LoraSelector({ label, value, strength, onChange, onRemov
           })
           .catch(() => {})
       })
-  }, [])
+  }, [engineReady])
 
   // Architecture read from each LoRA's own safetensors header. Failure leaves the
   // map empty, which shows every LoRA — the pre-filtering behaviour.

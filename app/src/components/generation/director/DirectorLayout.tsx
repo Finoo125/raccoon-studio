@@ -5,6 +5,7 @@ import {
   ChevronDown, ChevronUp, Clapperboard, Pause, Play, Repeat, SkipBack, SkipForward,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { useEngineReady } from '@/lib/comfyui/engine-ready'
 import { Button } from '@/components/ui/button'
 import { useStudioStore } from '@/lib/generation/studio-store'
 import { pickShotMedia } from './lane-media'
@@ -54,7 +55,9 @@ export default function DirectorLayout() {
   const activeVideoUrl = useStudioStore((s) => s.activeVideoUrl)
 
   // Which IC-LoRAs are installed — the motion lane stays read-only without one.
+  const engineReady = useEngineReady()
   useEffect(() => {
+    if (!engineReady) return
     let alive = true
     fetch('/api/comfyui/object_info/LoraLoader')
       .then((r) => r.json())
@@ -66,7 +69,7 @@ export default function DirectorLayout() {
       })
       .catch(() => {})
     return () => { alive = false }
-  }, [])
+  }, [engineReady])
 
   // The monitor is the clock: the playhead follows the video, and scrubbing the
   // timeline writes back. Re-bound whenever the canvas swaps in a new clip.

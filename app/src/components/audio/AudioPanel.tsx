@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AudioLines, Dices, Loader2, Plus, Sparkles, UserRound } from 'lucide-react'
 import { toast } from 'sonner'
+import { useEngineReady } from '@/lib/comfyui/engine-ready'
 import SimpleAdvancedSwitch from '@/components/SimpleAdvancedSwitch'
 import { GuideChip } from '@/components/GuideLink'
 import ToolDownload from '@/components/generation/ToolDownload'
@@ -33,7 +34,8 @@ function useEngineState(): [VoiceEngineState, () => void] {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setState(voiceEngineState(d)), () => setState('unknown'))
   }, [])
-  useEffect(read, [read])
+  const engineReady = useEngineReady()
+  useEffect(() => { if (engineReady) read() }, [read, engineReady])
   return [state, read]
 }
 

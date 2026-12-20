@@ -9,6 +9,7 @@ import { rolesFollowSounds } from '@/lib/audio/h3-handoff'
 import { saveInto } from '@/lib/generation/helper-render'
 import { unloadWriter, type EnhanceArgs } from '@/lib/comfyui/useCinematicEnhance'
 import { submitPrompt } from '@/lib/comfyui/submit'
+import { useEngineReady } from '@/lib/comfyui/engine-ready'
 import { cancelVideoJobs } from '@/lib/comfyui/cancel-video'
 import {
   fetchVideoPromptOptions,
@@ -187,7 +188,10 @@ function useVideoFormState(page: VideoPage) {
   /** An arriving clip's Video Editing handle (null: it came from elsewhere), until the sync puts it on the History. */
   const pendingHandle = useRef<{ file: string; handle: { projectId: string; clipId: string } | null } | undefined>(undefined)
   // The UNETLoader check below has settled (answered or failed).
-  const [unetAnswered, setUnetAnswered] = useState(false)
+  const engineReady = useEngineReady()
+  const [unetListed, setUnetListed] = useState(false)
+  // A ComfyUI that is not answering must not hold the opening check below (Film Studio waits for it): the disk decides.
+  const unetAnswered = unetListed || engineReady === false
 
   // Director mode is a separate workflow definition, not a flag on the ltx23 one:
   // it drives a different graph with a different front-end. Every other mode
@@ -272,8 +276,10 @@ function useVideoFormState(page: VideoPage) {
     }
   }, [params.durationSeconds, params.fps])
 
-  // Load the node's preset lists once.
+  // Load the node's preset lists and the installed files once, when ComfyUI answers. Never before: an unread list below
+  // reads as "not installed" and switches the saved LoRAs off, and that is saved with the form.
   useEffect(() => {
+    if (!engineReady) return
     let alive = true
     fetchVideoPromptOptions().then((o) => {
       if (!alive) return
@@ -449,9 +455,9 @@ function useVideoFormState(page: VideoPage) {
         })
       })
       .catch(() => {})
-      .finally(() => { if (alive) setUnetAnswered(true) })
+      .finally(() => { if (alive) setUnetListed(true) })
     return () => { alive = false }
-  }, [])
+  }, [engineReady])
 
   // Restore saved params + settings on mount.
   useEffect(() => {

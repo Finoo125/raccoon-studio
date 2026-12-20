@@ -12,6 +12,7 @@ import { LTX23_ASSETS, assetInstalled, type ModelAsset } from '@/lib/models/ltx2
 import { MINIMAX_H3_ASSETS } from '@/lib/models/minimax-h3-assets'
 import { comboOptions, fileInstalled } from '@/lib/models/installed'
 import { restartComfyUI } from '@/lib/comfyui/restart'
+import { useEngineReady } from '@/lib/comfyui/engine-ready'
 import { createTransferTracker } from '@/lib/models/transfer-tracker'
 import ImportPanel from '@/components/models/ImportPanel'
 import dynamic from 'next/dynamic'
@@ -430,7 +431,9 @@ const CATALOG: CatalogEntry[] = [
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function ModelsPage() {
-  const [states, setStates] = useState<Record<string, DownloadState>>({})
+  // Every file has its row from the start: a running download only updates rows that exist (`applyTransfers`).
+  const [states, setStates] = useState<Record<string, DownloadState>>(() =>
+    Object.fromEntries(CATALOG.flatMap((e) => e.files.map((f) => [`${e.id}::${f.name}`, IDLE]))))
 
   useEffect(() => {
     fetch('/api/models/paths')
@@ -442,131 +445,46 @@ export default function ModelsPage() {
   const patchState = (key: string, patch: Partial<DownloadState>) =>
     setStates((s) => ({ ...s, [key]: { ...(s[key] ?? { status: 'idle', progress: 0 }), ...patch } }))
 
+  // What is installed, as ComfyUI's loaders list it. Only a ComfyUI that answers can say a file is missing: until then
+  // the rows read "Checking…" (`engine-ready.ts`), and a list that could not be read changes nothing.
+  const engineReady = useEngineReady()
   useEffect(() => {
-    const check = async () => {
-      const safeFetch = async (url: string) => {
-        try { return await (await fetch(url)).json() } catch { return null }
+    if (!engineReady) return
+    const lists = new Map<string, Promise<unknown>>()
+    const info = (node: string) => {
+      if (!lists.has(node)) {
+        lists.set(node, fetch(`/api/comfyui/object_info/${node}`).then((r) => (r.ok ? r.json() : null)).catch(() => null))
       }
-      const [unetData, clipData, vaeData, ckptData] = await Promise.all([
-        safeFetch('/api/comfyui/object_info/UNETLoader'),
-        safeFetch('/api/comfyui/object_info/CLIPLoader'),
-        safeFetch('/api/comfyui/object_info/VAELoader'),
-        safeFetch('/api/comfyui/object_info/CheckpointLoaderSimple'),
+      return lists.get(node)!
+    }
+    const names = async (node: string, field: string) => {
+      const data = await info(node)
+      return data ? comboOptions(data, node, field) : null
+    }
+    const mark = (prefix: string, file: string, present: boolean) =>
+      patchState(`${prefix}::${file}`, { status: present ? 'present' : 'missing', progress: 0 })
+
+    // Presets and video files live across several folders: each loader lists its own, so the lists are joined.
+    const checkModels = async () => {
+      const found = await Promise.all([
+        names('UNETLoader', 'unet_name'), // MiniMax H3's DiT too: only this loader lists diffusion_models
+        names('CLIPLoader', 'clip_name'),
+        names('VAELoader', 'vae_name'),
+        names('CheckpointLoaderSimple', 'ckpt_name'),
+        names('LoraLoader', 'lora_name'),
+        names('LatentUpscaleModelLoader', 'model_name'),
       ])
-      const unetNames = comboOptions(unetData, 'UNETLoader', 'unet_name')
-      const clipNames = comboOptions(clipData, 'CLIPLoader', 'clip_name')
-      const vaeNames  = comboOptions(vaeData,  'VAELoader', 'vae_name')
-      const ckptNames = comboOptions(ckptData, 'CheckpointLoaderSimple', 'ckpt_name')
-
-      const allPresent = [...unetNames, ...clipNames, ...vaeNames, ...ckptNames]
-      for (const preset of IMAGE_PRESETS) {
-        for (const file of preset.files) {
-          const key = `${preset.id}::${file.name}`
-          const present = fileInstalled(file.name, allPresent)
-          patchState(key, { status: present ? 'present' : 'missing', progress: 0 })
-        }
-      }
+      if (found.some((l) => !l)) return
+      const available = new Set(found.flatMap((l) => l!))
+      for (const preset of IMAGE_PRESETS) for (const f of preset.files) mark(preset.id, f.name, assetInstalled(f.name, available))
+      for (const f of LTX23_ASSETS) mark('ltx23', f.name, assetInstalled(f.name, available))
+      for (const f of MINIMAX_H3_ASSETS) mark('minimax-h3', f.name, assetInstalled(f.name, available))
     }
-    void check()
-  }, [])
-
-  // LTX video assets live across checkpoints/loras/vae/text_encoders/latent
-  // upscalers — query each loader and union the names to mark installed/missing.
-  useEffect(() => {
-    const checkLtx = async () => {
-      const safeFetch = async (url: string) => {
-        try { return await (await fetch(url)).json() } catch { return null }
-      }
-      const [ckpt, lora, vae, clip, latent, unet] = await Promise.all([
-        safeFetch('/api/comfyui/object_info/CheckpointLoaderSimple'),
-        safeFetch('/api/comfyui/object_info/LoraLoader'),
-        safeFetch('/api/comfyui/object_info/VAELoader'),
-        safeFetch('/api/comfyui/object_info/CLIPLoader'),
-        safeFetch('/api/comfyui/object_info/LatentUpscaleModelLoader'),
-        // MiniMax H3's DiT lives in models/diffusion_models, which only
-        // UNETLoader enumerates — without this probe every H3 row reads "missing"
-        // even once the 21 GB file is on disk.
-        safeFetch('/api/comfyui/object_info/UNETLoader'),
-      ])
-      const available = new Set<string>([
-        ...comboOptions(ckpt, 'CheckpointLoaderSimple', 'ckpt_name'),
-        ...comboOptions(lora, 'LoraLoader', 'lora_name'),
-        ...comboOptions(vae, 'VAELoader', 'vae_name'),
-        ...comboOptions(clip, 'CLIPLoader', 'clip_name'),
-        ...comboOptions(latent, 'LatentUpscaleModelLoader', 'model_name'),
-        ...comboOptions(unet, 'UNETLoader', 'unet_name'),
-      ])
-      for (const asset of LTX23_ASSETS) {
-        patchState(`ltx23::${asset.name}`, {
-          status: assetInstalled(asset.name, available) ? 'present' : 'missing',
-          progress: 0,
-        })
-      }
-      for (const asset of MINIMAX_H3_ASSETS) {
-        patchState(`minimax-h3::${asset.name}`, {
-          status: assetInstalled(asset.name, available) ? 'present' : 'missing',
-          progress: 0,
-        })
-      }
-    }
-    void checkLtx()
-  }, [])
-
-  // Detailer models: check via the node classes that expose them (Impact Pack only).
-  useEffect(() => {
-    const checkDetailer = async () => {
-      const safeFetch = async (url: string) => {
-        try { return await (await fetch(url)).json() } catch { return null }
-      }
-      for (const asset of DETAILER_ASSETS) {
-        const data = await safeFetch(`/api/comfyui/object_info/${asset.nodeClass}`)
-        const names = comboOptions(data, asset.nodeClass, asset.fieldName)
-        const installed = fileInstalled(asset.name, names)
-        patchState(`detailer::${asset.name}`, { status: installed ? 'present' : 'missing', progress: 0 })
-      }
-    }
-    void checkDetailer()
-  }, [])
-
-  // Krea2 style + NSFW LoRAs: one LoraLoader probe covers all of them, rather
-  // than the per-asset probe above repeating the same fetch.
-  useEffect(() => {
-    const checkKrea2Styles = async () => {
-      let names: string[]
-      try {
-        names = comboOptions(
-          await (await fetch('/api/comfyui/object_info/LoraLoader')).json(),
-          'LoraLoader',
-          'lora_name',
-        )
-      } catch {
-        // ComfyUI down — leave every row in its initial state rather than
-        // claiming the files are missing.
-        return
-      }
-      const mark = (prefix: string, assets: DetailerAsset[]) => {
-        for (const asset of assets) {
-          const installed = fileInstalled(asset.name, names)
-          patchState(`${prefix}::${asset.name}`, {
-            status: installed ? 'present' : 'missing',
-            progress: 0,
-          })
-        }
-      }
-      mark(KREA2_STYLE_PRESET.id, KREA2_STYLE_LORAS)
-    }
-    void checkKrea2Styles()
-  }, [])
-
-  // ControlNet / IP-Adapter reference models + face-swap models: same
-  // node-class probe as the detailer assets — each is exposed by its loader
-  // node's file-list field.
-  useEffect(() => {
-    const checkReference = async () => {
-      const safeFetch = async (url: string) => {
-        try { return await (await fetch(url)).json() } catch { return null }
-      }
+    // The rest: each file is listed by the one node that loads it.
+    const checkExtras = async () => {
       const groups = [
+        ['detailer', DETAILER_ASSETS],
+        [KREA2_STYLE_PRESET.id, KREA2_STYLE_LORAS],
         ['reference', REFERENCE_ASSETS],
         ['faceswap', FACESWAP_ASSETS],
         [QWEN21_EXTRAS_PRESET.id, QWEN21_EXTRAS],
@@ -574,20 +492,17 @@ export default function ModelsPage() {
       ] as const
       for (const [prefix, assets] of groups) {
         for (const asset of assets) {
-          const data = await safeFetch(`/api/comfyui/object_info/${asset.nodeClass}`)
-          const names = comboOptions(data, asset.nodeClass, asset.fieldName)
-          const installed = fileInstalled(asset.name, names)
-          patchState(`${prefix}::${asset.name}`, { status: installed ? 'present' : 'missing', progress: 0 })
+          const list = await names(asset.nodeClass, asset.fieldName)
+          if (list) mark(prefix, asset.name, fileInstalled(asset.name, list))
         }
       }
       // VoxCPM2 is one folder of six files: the loader lists the folder once all its weights are there.
-      const voice = voiceEngineState(await safeFetch('/api/comfyui/object_info/RaccoonVoxCPMLoader'))
-      if (voice !== 'unknown') {
-        for (const f of VOXCPM2_FILES) patchState(`generate-audio::${f.name}`, { status: voice === 'ready' ? 'present' : 'missing', progress: 0 })
-      }
+      const voice = voiceEngineState(await info('RaccoonVoxCPMLoader'))
+      if (voice !== 'unknown') for (const f of VOXCPM2_FILES) mark('generate-audio', f.name, voice === 'ready')
     }
-    void checkReference()
-  }, [])
+    void checkModels()
+    void checkExtras()
+  }, [engineReady])
 
   // Downloads run on the server now, so the page cannot cancel one by walking
   // away from it — cancelling is an explicit request. `key` here is the page's
@@ -905,6 +820,14 @@ export default function ModelsPage() {
         <ImportPanel onBegin={() => transfers.begin()} onEnd={(ok) => transfers.end(ok)} />
       </div>
 
+
+      {engineReady === false && (
+        <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm">
+          <b>ComfyUI is not answering yet</b>, so the studio cannot tell which models you have. Your files are still there, nothing needs to be
+          downloaded again: this list fills in by itself once ComfyUI is up, which can take a few minutes after a start or an update. If it
+          stays like this, press Start on the status light at the top right.
+        </p>
+      )}
 
       {GROUPS.filter((g) => category === 'all' || category === g.id).map((g) => (
         <section key={g.id} className="space-y-2">

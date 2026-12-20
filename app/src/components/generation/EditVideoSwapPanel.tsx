@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Loader2, ScanFace, Upload, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { v4 as uuidv4 } from 'uuid'
+import { useEngineReady } from '@/lib/comfyui/engine-ready'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { listFaceModels } from '@/lib/generation/face-models'
@@ -62,7 +63,9 @@ export function SwapFaceFields() {
   const [uploadingFor, setUploadingFor] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
+  const engineReady = useEngineReady()
   useEffect(() => {
+    if (!engineReady) return
     let alive = true
     void Promise.all([swapCapabilities(VIDEO_SWAP_FILE_NODE), listFaceModels()]).then(([c, models]) => {
       if (!alive) return
@@ -70,7 +73,7 @@ export function SwapFaceFields() {
       setFaceModels(models ?? [])
     })
     return () => { alive = false }
-  }, [])
+  }, [engineReady])
 
   const faces = swapFacesFor(params)
   const keep = { covered: params.editSwapKeep?.covered ?? true, turned: params.editSwapKeep?.turned ?? true }
