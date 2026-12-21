@@ -1928,8 +1928,18 @@ if (-not (Test-Path (Join-Path $AppDir 'package.json'))) {
 }
 if (-not $DryRun) { Stop-OwnApp }
 Invoke-WithSpinner 'Running npm install' {
-    Add-Log "[CMD] npm install --prefix $AppDir"
-    & npm install --prefix $AppDir 2>&1 | Add-Content -Path $LogFile -Encoding UTF8
+    Add-Log "[CMD] npm.cmd install (in $AppDir)"
+    # Run from inside $AppDir and call npm.cmd directly. Under Windows PowerShell
+    # '& npm' resolves to the npm.ps1 shim, and with it '--prefix' was not honoured:
+    # npm used the current directory instead (the install root, or
+    # C:\Windows\System32 after the RunAs re-launch) and failed with ENOENT on
+    # package.json, or wrote a self-dependency into app/package.json.
+    Push-Location $AppDir
+    try {
+        & npm.cmd install 2>&1 | Add-Content -Path $LogFile -Encoding UTF8
+    } finally {
+        Pop-Location
+    }
     if ($LASTEXITCODE -ne 0) { Write-Fail 'npm install failed.' }
 }
 Write-Ok 'Node.js dependencies installed'
@@ -1954,8 +1964,13 @@ if (-not $DryRun -and (Test-Path (Join-Path $RootDir '.git'))) {
 # The production build (app/studio.mjs): pages open at once, ~0.3 GB RAM where dev
 # mode takes ~4 GB. Never fatal: without a build the studio starts in dev mode.
 Invoke-WithSpinner 'Building the app (a minute or two)' {
-    Add-Log '[CMD] npm run studio:build'
-    & npm --prefix $AppDir run studio:build 2>&1 | Add-Content -Path $LogFile -Encoding UTF8
+    Add-Log "[CMD] npm.cmd run studio:build (in $AppDir)"
+    Push-Location $AppDir
+    try {
+        & npm.cmd run studio:build 2>&1 | Add-Content -Path $LogFile -Encoding UTF8
+    } finally {
+        Pop-Location
+    }
     if ($LASTEXITCODE -ne 0) { Write-Warn 'The app could not be built - it still works, but pages open more slowly. Run the installer again to retry.' }
 }
 
