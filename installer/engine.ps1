@@ -90,6 +90,7 @@ function Invoke-Update {
   # Invoke-Install below regenerates it minutes later. Guarded by the sync test in
   # app/src/lib/package-lock.test.ts, which stops the desync recurring.
   & git -C $env:RACCOON_ROOT checkout -- app/package-lock.json 2>&1 | ForEach-Object { Write-RsLog "[git] $_" }
+  Restore-AppPackageJson $env:RACCOON_ROOT
   & git -C $env:RACCOON_ROOT pull --ff-only $PublicRepo main 2>&1 | ForEach-Object { Write-RsLog "[git] $_" }
   $pullExit = $LASTEXITCODE
   $after = (& git -C $env:RACCOON_ROOT rev-parse HEAD 2>&1 | Select-Object -First 1)

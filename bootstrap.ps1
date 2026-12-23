@@ -90,6 +90,14 @@ function Assert-GitPulled([string]$Dir) {
                'Nothing was installed. Check your internet connection and paste the same command again.')
     }
 }
+# Same repair as Restore-AppPackageJson in installer/lib.ps1. Repeated because this
+# script runs before the repo's own files can be trusted to be new enough.
+function Restore-AppPackageJson([string]$Dir) {
+    $pkg = Join-Path $Dir 'app\package.json'
+    if ((Test-Path -LiteralPath $pkg) -and (Get-Content -LiteralPath $pkg -Raw) -match '"raccoon-studio-app"\s*:\s*"file:') {
+        git -C $Dir checkout -q -- app/package.json
+    }
+}
 if (Test-Path (Join-Path (Get-Location) 'install-windows.ps1')) {
     $Root = (Get-Location).Path
     Write-Host "  Using the repo in the current folder: $Root" -ForegroundColor Gray
@@ -103,6 +111,7 @@ if (Test-Path (Join-Path (Get-Location) 'install-windows.ps1')) {
         # No 2>&1 here: under EAP=Stop a redirected native stderr is a fatal
         # NativeCommandError in WinPS 5.1 (same note as the branch below).
         git -C $Root checkout -- app/package-lock.json
+        Restore-AppPackageJson $Root
         git -C $Root pull --ff-only
         Assert-GitPulled $Root
     }
@@ -115,6 +124,7 @@ if (Test-Path (Join-Path (Get-Location) 'install-windows.ps1')) {
         # generated - the installer below rebuilds it. No 2>&1 here: under EAP=Stop
         # a redirected native stderr is a fatal NativeCommandError in WinPS 5.1.
         git -C $Root checkout -- app/package-lock.json
+        Restore-AppPackageJson $Root
         git -C $Root pull --ff-only
         Assert-GitPulled $Root
     } else {

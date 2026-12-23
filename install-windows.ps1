@@ -1926,10 +1926,24 @@ Write-Step 'Installing Raccoon Studio app dependencies'
 if (-not (Test-Path (Join-Path $AppDir 'package.json'))) {
     Write-Fail "app\package.json not found at $AppDir"
 }
-if (-not $DryRun) { Stop-OwnApp }
+if (-not $DryRun) { Stop-OwnApp; Restore-AppPackageJson $RootDir }
 Invoke-WithSpinner 'Running npm install' {
-    Add-Log "[CMD] npm install --prefix $AppDir"
-    & npm install --prefix $AppDir 2>&1 | Add-Content -Path $LogFile -Encoding UTF8
+    Add-Log "[CMD] npm install (in $AppDir)"
+    # Run from inside $AppDir, never with --prefix, and through cmd, never '& npm'.
+    # Two npm bugs, found by andre-menutole (public PR #2):
+    #  - npm 10 (Node 20 and 22) on Windows takes 'install --prefix X' for a global
+    #    install and installs the CURRENT folder into X. That failed with ENOENT on
+    #    package.json in the install root or C:\Windows\System32, or wrote a
+    #    self-dependency into app/package.json.
+    #  - '& npm' runs npm.ps1, and some versions of it (npm 10.9.3, 11.4.2) cut the
+    #    command apart under PowerShell 5.1: Unknown command: "pm".
+    # cmd finds npm.cmd as well as the npm.exe some Node version managers install.
+    Push-Location -LiteralPath $AppDir
+    try {
+        & cmd.exe /c npm install 2>&1 | Add-Content -Path $LogFile -Encoding UTF8
+    } finally {
+        Pop-Location
+    }
     if ($LASTEXITCODE -ne 0) { Write-Fail 'npm install failed.' }
 }
 Write-Ok 'Node.js dependencies installed'
@@ -1954,8 +1968,13 @@ if (-not $DryRun -and (Test-Path (Join-Path $RootDir '.git'))) {
 # The production build (app/studio.mjs): pages open at once, ~0.3 GB RAM where dev
 # mode takes ~4 GB. Never fatal: without a build the studio starts in dev mode.
 Invoke-WithSpinner 'Building the app (a minute or two)' {
-    Add-Log '[CMD] npm run studio:build'
-    & npm --prefix $AppDir run studio:build 2>&1 | Add-Content -Path $LogFile -Encoding UTF8
+    Add-Log "[CMD] npm run studio:build (in $AppDir)"
+    Push-Location -LiteralPath $AppDir
+    try {
+        & cmd.exe /c npm run studio:build 2>&1 | Add-Content -Path $LogFile -Encoding UTF8
+    } finally {
+        Pop-Location
+    }
     if ($LASTEXITCODE -ne 0) { Write-Warn 'The app could not be built - it still works, but pages open more slowly. Run the installer again to retry.' }
 }
 

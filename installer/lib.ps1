@@ -194,6 +194,19 @@ function Set-InstalledRev([string]$Root) {
     } finally { $ErrorActionPreference = $eap }
 }
 
+# Up to 2.2.2, npm 10 could write the app into its own dependencies
+# ("raccoon-studio-app": "file:", see the npm step in install-windows.ps1). That
+# leaves a tracked file changed, and the next release that touches package.json
+# cannot be pulled. Only that exact damage is undone: unlike the lockfile this
+# file is written by hand, so any other edit in it belongs to somebody.
+function Restore-AppPackageJson([string]$Root) {
+    $pkg = Join-Path $Root 'app\package.json'
+    if (-not (Test-Path -LiteralPath (Join-Path $Root '.git')) -or -not (Test-Path -LiteralPath $pkg)) { return }
+    if ((Get-Content -LiteralPath $pkg -Raw) -notmatch '"raccoon-studio-app"\s*:\s*"file:') { return }
+    & git -C $Root checkout -q -- app/package.json
+    Write-RsLog '[git] restored app/package.json (npm had added the app to its own dependencies)'
+}
+
 # Write the generated launcher. Deliberately a stub: it holds no flags and no
 # tuning, so a shape bump should never be needed again. `&` runs the core script
 # in this same process, keeping the python child in the same process tree that
